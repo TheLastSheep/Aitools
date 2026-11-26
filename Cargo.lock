@@ -118,6 +118,13 @@ dependencies = [
  "aitools-native",
  "aitools-telemetry",
  "anyhow",
+ "dispatch2",
+ "global-hotkey",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-foundation",
+ "objc2-quartz-core",
  "serde",
  "serde_json",
  "tauri",
@@ -128,6 +135,7 @@ dependencies = [
  "tauri-plugin-notification",
  "tauri-plugin-opener",
  "tempfile",
+ "tokio",
  "tracing",
 ]
 

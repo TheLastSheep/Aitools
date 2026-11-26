@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "launcher-native-paste",
+  "description": "Permit only the main launcher to resolve native clipboard media during paste.",
+  "webviews": ["main"],
+  "permissions": ["aitools:allow-read-launcher-native-paste"]
+}

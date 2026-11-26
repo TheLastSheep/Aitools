@@ -1,23 +1,24 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>ToDo Quick Checklist</title>
+    <title data-en="ToDo Quick Checklist">待办清单</title>
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
     <main id="app" class="plugin-shell">
       <header class="plugin-header">
         <div>
-          <h1>ToDo Quick Checklist</h1>
-          <p class="subtitle">Persisted via ZTools / uTools synchronous storage</p>
+          <h1 data-en="ToDo Quick Checklist">待办清单</h1>
+          <p class="subtitle" data-en="Persisted via ZTools / uTools synchronous storage">通过 ZTools / uTools 同步存储保存</p>
         </div>
-        <div class="tab-group" role="tablist" aria-label="Todo status filter">
-          <button type="button" class="tab active" data-filter="all" role="tab" aria-selected="true">All</button>
-          <button type="button" class="tab" data-filter="active" role="tab" aria-selected="false">Active</button>
-          <button type="button" class="tab" data-filter="done" role="tab" aria-selected="false">Done</button>
+        <div class="tab-group" role="tablist" aria-label="按待办状态筛选" data-en-aria-label="Todo status filter">
+          <button type="button" class="tab active" data-filter="all" role="tab" aria-selected="true" data-en="All">全部</button>
+          <button type="button" class="tab" data-filter="active" role="tab" aria-selected="false" data-en="Active">未完成</button>
+          <button type="button" class="tab" data-filter="done" role="tab" aria-selected="false" data-en="Done">已完成</button>
         </div>
+        <button type="button" class="btn btn-ghost" data-language-toggle lang="en">English</button>
       </header>
 
       <form id="todo-form" class="add-form">
@@ -25,23 +26,24 @@
           id="todo-input"
           class="input"
           type="text"
-          aria-label="New todo task"
-          placeholder="Add a task and press Enter..."
+          aria-label="新建待办事项" data-en-aria-label="New todo task"
+          placeholder="输入待办事项并按回车…" data-en-placeholder="Add a task and press Enter..."
           required
         />
-        <button class="btn btn-primary" type="submit">Add</button>
+        <button class="btn btn-primary" type="submit" data-en="Add">添加</button>
       </form>
 
       <div id="status" class="status hidden" role="status" aria-live="polite"></div>
 
-      <ul id="todos" class="item-list" aria-label="Todo items"></ul>
-      <div id="empty" class="empty-state hidden">No tasks in this view.</div>
+      <ul id="todos" class="item-list" aria-label="待办事项" data-en-aria-label="Todo items"></ul>
+      <div id="empty" class="empty-state hidden" data-en="No tasks in this view.">此视图中没有待办事项。</div>
 
       <footer class="plugin-footer">
-        <span id="summary-count" class="muted">0 remaining</span>
-        <button id="clear-done" class="btn btn-ghost" type="button">Clear Completed</button>
+        <span id="summary-count" class="muted" data-en="0 remaining">剩余 0 项</span>
+        <button id="clear-done" class="btn btn-ghost" type="button" data-en="Clear Completed">清除已完成</button>
       </footer>
     </main>
+    <script src="./plugin-language.js"></script>
     <script defer src="./main.js"></script>
   </body>
 </html>

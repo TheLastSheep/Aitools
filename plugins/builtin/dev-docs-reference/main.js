@@ -1,3 +1,5 @@
+const { text: t } = window.pluginLanguage;
+
 const invoke = window.__TAURI_INTERNALS__?.invoke;
 const LOCAL_KEY = "aitools:preview:dev-docs";
 
@@ -7,7 +9,9 @@ const BUILTIN_DOCS = [
     category: "rust",
     tag: "Rust",
     title: "Result & Option Combinators",
+    titleZh: "Result 与 Option 组合方法",
     description: "Idiomatic propagation without unwrap() in production paths.",
+    descriptionZh: "用 Rust 惯用写法传播错误，避免在生产路径调用 unwrap()。",
     snippet: "let val = opt.ok_or_else(|| MyError::Missing)?;\nlet mapped = res.map_err(|e| MyError::Io(e.to_string()))?;",
   },
   {
@@ -15,7 +19,9 @@ const BUILTIN_DOCS = [
     category: "rust",
     tag: "Rust",
     title: "Tokio Bounded Timeout",
+    titleZh: "Tokio 超时控制",
     description: "Prevent hung async IPC or HTTP streams with explicit timeouts.",
+    descriptionZh: "设置显式超时，避免异步 IPC 或 HTTP 流挂起。",
     snippet: "tokio::time::timeout(Duration::from_secs(10), fut).await\n  .map_err(|_| AiError::Provider(\"timeout\".into()))?",
   },
   {
@@ -23,7 +29,9 @@ const BUILTIN_DOCS = [
     category: "tauri",
     tag: "Tauri v2",
     title: "Least-Privilege Capability Scope",
+    titleZh: "最小权限能力范围",
     description: "Split main-shell vs plugin-* webview permissions.",
+    descriptionZh: "隔离主界面与 plugin-* WebView 的权限。",
     snippet: "{\"identifier\": \"plugin-sandbox\", \"webviews\": [\"plugin-*\"], \"permissions\": [\"aitools:guest-sandbox\"]}",
   },
   {
@@ -31,7 +39,9 @@ const BUILTIN_DOCS = [
     category: "tauri",
     tag: "Tauri v2",
     title: "Streaming IPC Channel",
+    titleZh: "流式 IPC 通道",
     description: "Stream incremental tokens or list items from Rust to frontend.",
+    descriptionZh: "将 Rust 产生的增量 token 或列表项流式传给前端。",
     snippet: "const ch = new Channel();\nch.onmessage = (ev) => handle(ev);\nawait invoke(\"plugin:aitools|submit_agent_prompt\", { prompt, onEvent: ch });",
   },
   {
@@ -39,7 +49,9 @@ const BUILTIN_DOCS = [
     category: "http",
     tag: "HTTP",
     title: "Core Status Codes",
+    titleZh: "常用状态码",
     description: "200 OK · 204 No Content · 400 Bad Request · 403 Forbidden · 404 Not Found · 409 Conflict · 429 Rate Limit",
+    descriptionZh: "200 成功 · 204 无内容 · 400 请求错误 · 403 禁止访问 · 404 未找到 · 409 冲突 · 429 请求过多",
     snippet: "403 Forbidden: caller webview_label mismatch\n409 Conflict: optimistic _rev mismatch\n413 Payload Too Large: exceeds 256 KiB",
   },
   {
@@ -47,7 +59,9 @@ const BUILTIN_DOCS = [
     category: "regex",
     tag: "RegExp",
     title: "Common Validation Patterns",
+    titleZh: "常用校验模式",
     description: "Anchored ASCII slug, semantic version, and ISO date.",
+    descriptionZh: "完整匹配 ASCII 短标识、语义化版本号和 ISO 日期。",
     snippet: "^[a-z0-9][a-z0-9_-]{1,62}$\n^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$\n^\\d{4}-\\d{2}-\\d{2}$",
   },
 ];
@@ -135,6 +149,8 @@ function render() {
     if (!q) return true;
     return (
       item.title.toLowerCase().includes(q) ||
+      item.titleZh?.toLowerCase().includes(q) ||
+      item.descriptionZh?.toLowerCase().includes(q) ||
       item.description.toLowerCase().includes(q) ||
       item.snippet.toLowerCase().includes(q) ||
       item.tag.toLowerCase().includes(q)
@@ -153,7 +169,7 @@ function render() {
 
     const title = document.createElement("div");
     title.className = "ref-title";
-    title.textContent = item.title;
+    title.textContent = t(item.titleZh ?? item.title, item.title);
 
     const tag = document.createElement("span");
     tag.className = "ref-tag";
@@ -162,7 +178,7 @@ function render() {
 
     const desc = document.createElement("p");
     desc.className = "ref-desc";
-    desc.textContent = item.description;
+    desc.textContent = t(item.descriptionZh ?? item.description, item.description);
 
     const code = document.createElement("pre");
     code.className = "ref-code";
@@ -174,13 +190,13 @@ function render() {
     const copyBtn = document.createElement("button");
     copyBtn.type = "button";
     copyBtn.className = "btn btn-ghost";
-    copyBtn.textContent = "Copy Snippet";
+    copyBtn.textContent = t("复制代码片段", "Copy Snippet");
     copyBtn.addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(item.snippet);
-        showStatus(`Copied "${item.title}" snippet.`, "success");
+        showStatus(t(`已复制「${item.title}」的代码片段。`, `Copied "${item.title}" snippet.`), "success");
       } catch {
-        showStatus("Clipboard copy unavailable in this context.", "error");
+        showStatus(t("此处无法写入剪贴板。", "Clipboard copy unavailable in this context."), "error");
       }
     });
     actions.append(copyBtn);
@@ -189,13 +205,13 @@ function render() {
       const delBtn = document.createElement("button");
       delBtn.type = "button";
       delBtn.className = "btn btn-ghost btn-danger";
-      delBtn.textContent = "Delete";
+      delBtn.textContent = t("删除", "Delete");
       delBtn.addEventListener("click", async () => {
         try {
           await dbRemove(item.id, item._rev);
           await refresh();
         } catch (err) {
-          showStatus(`Failed to delete bookmark: ${err}`, "error");
+          showStatus(t(`删除收藏失败：${err}`, `Failed to delete bookmark: ${err}`), "error");
         }
       });
       actions.append(delBtn);
@@ -212,7 +228,7 @@ async function refresh() {
     bookmarks = (raw || []).map(unwrapBookmark);
     render();
   } catch (err) {
-    showStatus(`Failed to load saved bookmarks: ${err}`, "error");
+    showStatus(t(`加载收藏失败：${err}`, `Failed to load saved bookmarks: ${err}`), "error");
     render();
   }
 }
@@ -229,10 +245,10 @@ formEl.addEventListener("submit", async (e) => {
     });
     bmTitleEl.value = "";
     bmSnippetEl.value = "";
-    showStatus(`Saved bookmark "${title}".`, "success");
+    showStatus(t(`已保存收藏「${title}」。`, `Saved bookmark "${title}".`), "success");
     await refresh();
   } catch (err) {
-    showStatus(`Failed to save bookmark: ${err}`, "error");
+    showStatus(t(`保存收藏失败：${err}`, `Failed to save bookmark: ${err}`), "error");
   }
 });
 
@@ -251,3 +267,5 @@ for (const tab of tabEls) {
 }
 
 void refresh();
+
+window.pluginLanguage.onChange(render);

@@ -1,54 +1,55 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>AI Translator</title>
+    <title data-en="AI Translator">AI 翻译</title>
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
     <main id="app" class="plugin-shell">
       <header class="plugin-header">
         <div>
-          <h1>AI Translator</h1>
-          <p class="subtitle">Preserves technical identifiers and inline code spans</p>
+          <h1 data-en="AI Translator">AI 翻译</h1>
+          <p class="subtitle" data-en="Preserves technical identifiers and inline code spans">保留技术标识符与行内代码</p>
         </div>
         <div class="controls-row">
           <label class="field-inline">
-            <span>Target</span>
-            <select id="target-lang" class="select" aria-label="Target language">
-              <option value="English">English</option>
+            <span data-en="Target">目标语言</span>
+            <select id="target-lang" class="select" aria-label="翻译目标语言" data-en-aria-label="Target language">
+              <option value="English" data-en="English">英语</option>
               <option value="Simplified Chinese (简体中文)">简体中文</option>
               <option value="Japanese (日本語)">日本語</option>
               <option value="Korean (한국어)">한국어</option>
             </select>
           </label>
           <label class="field-inline">
-            <span>Profile</span>
-            <select id="profile" class="select" aria-label="AI model profile">
-              <option value="balanced" selected>Balanced</option>
-              <option value="fast">Fast</option>
-              <option value="deep">Deep</option>
+            <span data-en="Profile">模型模式</span>
+            <select id="profile" class="select" aria-label="AI 模型模式" data-en-aria-label="AI model profile">
+              <option value="balanced" selected data-en="Balanced">均衡</option>
+              <option value="fast" data-en="Fast">快速</option>
+              <option value="deep" data-en="Deep">深度</option>
             </select>
           </label>
         </div>
+        <button type="button" class="btn btn-ghost" data-language-toggle lang="en">English</button>
       </header>
 
       <section class="editor-card">
         <div class="card-bar">
-          <span class="label">Source Text</span>
-          <span id="char-count" class="muted">0 chars</span>
+          <span class="label" data-en="Source Text">原文</span>
+          <span id="char-count" class="muted">0 个字符</span>
         </div>
         <textarea
           id="source"
           class="textarea"
           rows="6"
-          aria-label="Source text to translate"
-          placeholder="Paste or type text to translate..."
+          aria-label="待翻译原文" data-en-aria-label="Source text to translate"
+          placeholder="粘贴或输入要翻译的文本…" data-en-placeholder="Paste or type text to translate..."
         ></textarea>
         <div class="card-actions">
-          <button id="clear-btn" class="btn btn-secondary" type="button">Clear</button>
-          <button id="translate-btn" class="btn btn-primary" type="button">Translate</button>
+          <button id="clear-btn" class="btn btn-secondary" type="button" data-en="Clear">清空</button>
+          <button id="translate-btn" class="btn btn-primary" type="button">翻译</button>
         </div>
       </section>
 
@@ -56,12 +57,13 @@
 
       <section class="editor-card">
         <div class="card-bar">
-          <span class="label">Translation</span>
-          <button id="copy-btn" class="btn btn-ghost" type="button" disabled>Copy</button>
+          <span class="label" data-en="Translation">译文</span>
+          <button id="copy-btn" class="btn btn-ghost" type="button" disabled data-en="Copy">复制</button>
         </div>
-        <pre id="result" class="result-output">Translation will appear here.</pre>
+        <pre id="result" class="result-output">译文将在此显示。</pre>
       </section>
     </main>
+    <script src="./plugin-language.js"></script>
     <script type="module" src="./main.js"></script>
   </body>
 </html>

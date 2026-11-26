@@ -4,6 +4,8 @@
   "version": "1.0.0",
   "description": "Zero-Webview Rust/Wasm JSON formatter, validator, and Base64/URL codec.",
   "runtime": "rust-wasm",
+  "targets": ["desktop", "mobile"],
+  "mobile_entry": "app.tbox.json-jwt",
   "wasm_entry": "plugin.wasm",
   "permissions": ["clipboard.read", "clipboard.write"],
   "features": [

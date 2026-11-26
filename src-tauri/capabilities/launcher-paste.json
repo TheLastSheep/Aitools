@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "launcher-paste",
+  "description": "Read native file clipboard paths only from the main launcher webview (SPEC-016-R2d).",
+  "webviews": ["main"],
+  "permissions": ["aitools:allow-read-launcher-copied-files"]
+}

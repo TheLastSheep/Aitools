@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<body>Running bilingual guest checks…
+<script>
+(async () => {
+  const cases = {
+    'clipboard-history': '剪贴板历史', 'dev-docs-reference': '开发速查',
+    'snipaste-legacy': '截图辅助与取色', 'terminal-launchpad': '终端快捷命令',
+    'todo-legacy': '待办清单', translation: 'AI 翻译',
+  };
+  function check(ok, name) {
+    if (!ok) throw new Error(name);
+  }
+  async function load(frame, name) {
+    await new Promise(resolve => { frame.onload = resolve; frame.src = `/${name}/index.html`; });
+    return frame.contentDocument;
+  }
+  for (const [name, chinese] of Object.entries(cases)) {
+    const frame = document.createElement('iframe');
+    document.body.append(frame);
+    let doc = await load(frame, name);
+    const button = doc.querySelector('[data-language-toggle]');
+    const title = doc.querySelector('h1');
+    const input = doc.querySelector('input,textarea');
+    check(title.textContent === chinese && doc.documentElement.lang === 'zh-CN' && button.textContent === 'English', `${name}: default`);
+    input.value = 'bilingual fixture';
+    button.click();
+    check(title.textContent === title.dataset.en && doc.documentElement.lang === 'en' && input.value === 'bilingual fixture', `${name}: live switch`);
+    if (name === 'todo-legacy') check(doc.querySelector('#summary-count').textContent === '0 remaining', `${name}: dynamic count`);
+    if (name === 'terminal-launchpad') check(doc.querySelector('#count-badge').textContent === '0 shortcuts', `${name}: dynamic count`);
+    if (name === 'translation') check(doc.querySelector('#char-count').textContent === '17 chars', `${name}: dynamic count`);
+    doc = await load(frame, name);
+    check(doc.documentElement.lang === 'en', `${name}: persisted`);
+    doc.querySelector('[data-language-toggle]').click();
+    check(doc.querySelector('h1').textContent === chinese, `${name}: restored`);
+    frame.remove();
+  }
+  document.body.textContent = 'PASS: six bilingual plugins';
+})().catch(error => { document.body.textContent = `FAIL: ${error}`; });
+</script>
+</body>
+</html>

@@ -4,6 +4,8 @@
   "version": "2.0.0",
   "description": "Multilingual technical translator across EN, ZH, JA, and KO using balanced AI routing.",
   "runtime": "native-ui",
+  "targets": ["desktop", "mobile"],
+  "mobile_entry": "app.tbox.translation",
   "main": "index.html",
   "permissions": ["clipboard.read", "clipboard.write", "ai.balanced", "notification"],
   "features": [

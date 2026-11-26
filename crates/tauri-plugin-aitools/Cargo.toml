@@ -5,6 +5,9 @@ edition = "2021"
 links = "tauri-plugin-aitools"
 description = "Tauri v2 host plugin bridging aitools-core, aitools-native, aitools-ai, aitools-js-bridge, and aitools-wasm-host with INV-SEC-01/02 enforcement"
 
+[features]
+hidden-window-fixture = []
+
 [dependencies]
 aitools-ai = { path = "../aitools-ai" }
 aitools-core = { path = "../aitools-core" }

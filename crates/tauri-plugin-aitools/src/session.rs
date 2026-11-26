@@ -1,11 +1,12 @@
 //! Plugin runtime session orchestration, host bridge handlers, and desktop dispatch (`SPEC-015` v2.0, `SPEC-016`).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crate::lazy_wasm_host::LazyWasmHost;
 use aitools_ai::broker::{ApiKeyProvider, ModelBroker};
 use aitools_ai::launcher::LauncherHit;
 use aitools_core::{
@@ -20,7 +21,6 @@ use aitools_native::app_catalog::LauncherApp;
 use aitools_native::context::{ClipboardProvider, SystemClipboard};
 use aitools_native::secrets::{KeyringSecretStore, SecretStore};
 use aitools_telemetry::TelemetryHandle;
-use aitools_wasm_host::WasmPluginHost;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tracing::warn;
@@ -98,6 +98,23 @@ impl std::fmt::Display for SyncOpError {
     }
 }
 
+impl std::error::Error for SyncOpError {}
+
+impl From<crate::PluginError> for SyncOpError {
+    fn from(err: crate::PluginError) -> Self {
+        let status = match &err {
+            crate::PluginError::InvalidInput(_) | crate::PluginError::InvalidPluginUrl { .. } => {
+                400
+            }
+            crate::PluginError::NotFound(_) => 404,
+            crate::PluginError::Core(aitools_core::AitoolsError::Forbidden(_)) => 403,
+            crate::PluginError::Core(aitools_core::AitoolsError::BudgetExceeded(_)) => 413,
+            _ => 500,
+        };
+        Self::new(status, err.to_string())
+    }
+}
+
 /// [`ApiKeyProvider`] reading model API credentials from OS Keychain via `aitools-native` (`SPEC-016-R6`, `INV-SEC-03`).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct KeychainApiKeyProvider;
@@ -136,6 +153,7 @@ impl ApiKeyProvider for KeychainApiKeyProvider {
 /// Tagged launch result returned by `plugin:aitools|launch_item` (`SPEC-016-R2`, `#18`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum LaunchResult {
     /// Sandbox WebView plugin window opened or focused.
     OpenedWindow {
@@ -213,6 +231,7 @@ pub enum LaunchResult {
 
 /// Response returned by `plugin:aitools|search_list_mode`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ListSearchResponse {
     /// Active list session identifier.
     pub session_id: String,
@@ -222,6 +241,7 @@ pub struct ListSearchResponse {
 
 /// Response returned by `plugin:aitools|select_list_item`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SelectListResult {
     /// Whether selection handling succeeded.
     pub ok: bool,
@@ -248,8 +268,20 @@ pub struct LauncherItemRef {
     pub feature_code: String,
 }
 
+impl LauncherItemRef {
+    /// Creates a new [`LauncherItemRef`].
+    #[must_use]
+    pub fn new(plugin_id: impl Into<String>, feature_code: impl Into<String>) -> Self {
+        Self {
+            plugin_id: plugin_id.into(),
+            feature_code: feature_code.into(),
+        }
+    }
+}
+
 /// Zero-query launcher home sections returned by `plugin:aitools|launcher_home_sections` (`SPEC-016-R2`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct HomeSectionsResponse {
     /// Recently launched items (most recent first, capped at 36).
     pub recent: Vec<LauncherHit>,
@@ -262,6 +294,7 @@ pub struct HomeSectionsResponse {
 /// Host-only launcher state mutation dispatched via `plugin:aitools|launcher_mutate_state` (`SPEC-016-R2`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum LauncherStateMutation {
     /// Pins `(plugin_id, feature_code)` to `已固定`.
     Pin {
@@ -310,6 +343,31 @@ pub enum LauncherStateMutation {
         /// Target feature code.
         feature_code: String,
     },
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct IconAnalysisCache {
+    pub(crate) entries: HashMap<String, Option<bool>>,
+    pub(crate) order: VecDeque<String>,
+}
+
+impl IconAnalysisCache {
+    pub(crate) fn insert_bounded(&mut self, key: String, val: Option<bool>, max_entries: usize) {
+        if let std::collections::hash_map::Entry::Occupied(mut slot) =
+            self.entries.entry(key.clone())
+        {
+            slot.insert(val);
+            return;
+        }
+        while self.entries.len() >= max_entries {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            self.entries.remove(&oldest);
+        }
+        self.order.push_back(key.clone());
+        self.entries.insert(key, val);
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -379,7 +437,7 @@ pub struct PluginWindowSpec<'a> {
     pub init_action: Option<Value>,
 }
 
-/// Core shared engine handles passed into [`PluginSessionManager::new`].
+/// Core shared engine handles passed into [`PluginSessionManager::try_new`].
 pub struct SessionDependencies<'a> {
     /// Persistent per-plugin LMDB storage engine.
     pub storage: Arc<StorageEngine>,
@@ -389,8 +447,6 @@ pub struct SessionDependencies<'a> {
     pub mounts: PluginMountRegistry,
     /// Hybrid feature search index.
     pub search_index: Arc<RwLock<FeatureSearchIndex>>,
-    /// Wasmtime plugin execution host.
-    pub wasm_host: Arc<WasmPluginHost>,
     /// AI model & quota broker.
     pub model_broker: Arc<RwLock<ModelBroker>>,
     /// Runtime DSH fault injection switches.
@@ -405,37 +461,36 @@ pub trait HostWindowController: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Returns a descriptive error string if constructing or focusing the WebView fails.
-    fn open_plugin_window(&self, spec: PluginWindowSpec<'_>)
-        -> std::result::Result<String, String>;
+    /// Returns [`crate::PluginError`] if constructing or focusing the WebView fails.
+    fn open_plugin_window(&self, spec: PluginWindowSpec<'_>) -> crate::Result<String>;
 
     /// Closes the sandboxed WebView window for `plugin_id` if open.
     ///
     /// # Errors
     ///
-    /// Returns an error string if the window close operation fails.
-    fn close_plugin_window(&self, plugin_id: &str) -> std::result::Result<(), String>;
+    /// Returns [`crate::PluginError`] if the window close operation fails.
+    fn close_plugin_window(&self, plugin_id: &str) -> crate::Result<()>;
 
     /// Hides the main launcher window.
     ///
     /// # Errors
     ///
-    /// Returns an error string if hiding fails.
-    fn hide_main_window(&self) -> std::result::Result<(), String>;
+    /// Returns [`crate::PluginError`] if hiding fails.
+    fn hide_main_window(&self) -> crate::Result<()>;
 
     /// Shows and focuses the main launcher window.
     ///
     /// # Errors
     ///
-    /// Returns an error string if showing fails.
-    fn show_main_window(&self) -> std::result::Result<(), String>;
+    /// Returns [`crate::PluginError`] if showing fails.
+    fn show_main_window(&self) -> crate::Result<()>;
 
     /// Updates main launcher expand height.
     ///
     /// # Errors
     ///
-    /// Returns an error string if resizing fails.
-    fn set_expand_height(&self, height: f64) -> std::result::Result<(), String>;
+    /// Returns [`crate::PluginError`] if resizing fails.
+    fn set_expand_height(&self, height: f64) -> crate::Result<()>;
 
     /// Emits an event payload to the main/dsh shell windows.
     fn emit_event(&self, event: &str, payload: Value);
@@ -443,38 +498,59 @@ pub trait HostWindowController: Send + Sync {
     /// Evaluates a ZTools lifecycle hook on an open `plugin-<plugin_id>` WebView.
     fn eval_plugin_lifecycle(&self, plugin_id: &str, event: &str, arg1: Value, arg2: Value);
 
+    /// Whether a `plugin-<plugin_id>` WebView currently exists (`SPEC-015-R8a`).
+    fn has_plugin_window(&self, _plugin_id: &str) -> bool {
+        false
+    }
+
+    /// Opens the plugin page hidden and unfocused, without an entry action (`SPEC-015-R8a`).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::PluginError`] when the host cannot create plugin WebViews.
+    fn open_hidden_plugin_window(&self, _spec: PluginWindowSpec<'_>) -> crate::Result<()> {
+        Err(crate::PluginError::HostWindow(
+            "hidden plugin pages are unavailable in this host".into(),
+        ))
+    }
+
+    /// Evaluates a host-built script in an open `plugin-<plugin_id>` WebView; `true` once submitted.
+    fn eval_plugin_script(&self, _plugin_id: &str, _script: &str) -> bool {
+        false
+    }
+
     /// Displays an OS notification.
     ///
     /// # Errors
     ///
-    /// Returns an error string if the notification service rejects the request.
+    /// Returns [`crate::PluginError`] if the notification service rejects the request.
     fn show_notification(
         &self,
         title: &str,
         body: &str,
         click_feature_code: Option<&str>,
-    ) -> std::result::Result<(), String>;
+    ) -> crate::Result<()>;
 
     /// Opens an external HTTP(S)/URI link via the OS default handler.
     ///
     /// # Errors
     ///
-    /// Returns an error string if opening fails.
-    fn open_external(&self, url: &str) -> std::result::Result<(), String>;
+    /// Returns [`crate::PluginError`] if opening fails.
+    fn open_external(&self, url: &str) -> crate::Result<()>;
 
     /// Opens a filesystem path with the OS default application.
     ///
     /// # Errors
     ///
-    /// Returns an error string if opening fails.
-    fn open_path(&self, path: &str) -> std::result::Result<(), String>;
+    /// Returns [`crate::PluginError`] if opening fails.
+    fn open_path(&self, path: &str) -> crate::Result<()>;
 
     /// Highlights a file or folder in Finder / Explorer / file manager.
     ///
     /// # Errors
     ///
-    /// Returns an error string if revealing fails.
-    fn show_item_in_folder(&self, path: &str) -> std::result::Result<(), String>;
+    /// Returns [`crate::PluginError`] if revealing fails.
+    fn show_item_in_folder(&self, path: &str) -> crate::Result<()>;
 
     /// Plays the system alert beep.
     fn beep(&self);
@@ -483,16 +559,15 @@ pub trait HostWindowController: Send + Sync {
     ///
     /// # Errors
     ///
-    /// Returns an error string if the dialog backend fails.
-    fn show_open_dialog(&self, options: &Value)
-        -> std::result::Result<Option<Vec<String>>, String>;
+    /// Returns [`crate::PluginError`] if the dialog backend fails.
+    fn show_open_dialog(&self, options: &Value) -> crate::Result<Option<Vec<String>>>;
 
     /// Shows a native save-file dialog if available.
     ///
     /// # Errors
     ///
-    /// Returns an error string if the dialog backend fails.
-    fn show_save_dialog(&self, options: &Value) -> std::result::Result<Option<String>, String>;
+    /// Returns [`crate::PluginError`] if the dialog backend fails.
+    fn show_save_dialog(&self, options: &Value) -> crate::Result<Option<String>>;
 }
 
 /// Headless fallback [`HostWindowController`] used in unit tests and CLI contexts.
@@ -507,29 +582,26 @@ pub struct NoopWindowController {
 }
 
 impl HostWindowController for NoopWindowController {
-    fn open_plugin_window(
-        &self,
-        spec: PluginWindowSpec<'_>,
-    ) -> std::result::Result<String, String> {
+    fn open_plugin_window(&self, spec: PluginWindowSpec<'_>) -> crate::Result<String> {
         if let Ok(mut guard) = self.opened_windows.lock() {
             guard.push((spec.plugin_id.to_string(), spec.entry_path.to_string()));
         }
         Ok(format!("plugin-{}", spec.plugin_id))
     }
 
-    fn close_plugin_window(&self, _plugin_id: &str) -> std::result::Result<(), String> {
+    fn close_plugin_window(&self, _plugin_id: &str) -> crate::Result<()> {
         Ok(())
     }
 
-    fn hide_main_window(&self) -> std::result::Result<(), String> {
+    fn hide_main_window(&self) -> crate::Result<()> {
         Ok(())
     }
 
-    fn show_main_window(&self) -> std::result::Result<(), String> {
+    fn show_main_window(&self) -> crate::Result<()> {
         Ok(())
     }
 
-    fn set_expand_height(&self, _height: f64) -> std::result::Result<(), String> {
+    fn set_expand_height(&self, _height: f64) -> crate::Result<()> {
         Ok(())
     }
 
@@ -542,28 +614,28 @@ impl HostWindowController for NoopWindowController {
         title: &str,
         body: &str,
         _click_feature_code: Option<&str>,
-    ) -> std::result::Result<(), String> {
+    ) -> crate::Result<()> {
         if let Ok(mut guard) = self.notifications.lock() {
             guard.push((title.to_string(), body.to_string()));
         }
         Ok(())
     }
 
-    fn open_external(&self, url: &str) -> std::result::Result<(), String> {
+    fn open_external(&self, url: &str) -> crate::Result<()> {
         if let Ok(mut guard) = self.shell_actions.lock() {
             guard.push(("openExternal".to_string(), url.to_string()));
         }
         Ok(())
     }
 
-    fn open_path(&self, path: &str) -> std::result::Result<(), String> {
+    fn open_path(&self, path: &str) -> crate::Result<()> {
         if let Ok(mut guard) = self.shell_actions.lock() {
             guard.push(("openPath".to_string(), path.to_string()));
         }
         Ok(())
     }
 
-    fn show_item_in_folder(&self, path: &str) -> std::result::Result<(), String> {
+    fn show_item_in_folder(&self, path: &str) -> crate::Result<()> {
         if let Ok(mut guard) = self.shell_actions.lock() {
             guard.push(("showItemInFolder".to_string(), path.to_string()));
         }
@@ -576,14 +648,11 @@ impl HostWindowController for NoopWindowController {
         }
     }
 
-    fn show_open_dialog(
-        &self,
-        _options: &Value,
-    ) -> std::result::Result<Option<Vec<String>>, String> {
+    fn show_open_dialog(&self, _options: &Value) -> crate::Result<Option<Vec<String>>> {
         Ok(None)
     }
 
-    fn show_save_dialog(&self, _options: &Value) -> std::result::Result<Option<String>, String> {
+    fn show_save_dialog(&self, _options: &Value) -> crate::Result<Option<String>> {
         Ok(None)
     }
 }
@@ -605,29 +674,21 @@ pub(crate) struct ActivePreloadSession {
     pub(crate) last_used: Mutex<(Instant, u64)>,
 }
 
-#[derive(Debug, Clone)]
-pub(crate) struct ListModeSession {
-    pub(crate) feature_code: String,
-    pub(crate) items: Vec<ListItem>,
-    pub(crate) out_plugin: bool,
-    pub(crate) hide_main: bool,
-}
-
 #[derive(Debug)]
 struct SessionHostBridge {
     manager: Weak<PluginSessionManager>,
 }
 
 impl HostBridgeHandler for SessionHostBridge {
-    fn callback_set_list(
+    fn callback_set_list_for(
         &self,
         plugin_id: &str,
+        dispatch: Option<&str>,
         items: Vec<ListItem>,
     ) -> aitools_js_bridge::Result<()> {
-        let Some(mgr) = self.manager.upgrade() else {
-            return Ok(());
-        };
-        mgr.handle_callback_set_list(plugin_id, items);
+        if let Some(mgr) = self.manager.upgrade() {
+            mgr.handle_callback_set_list_for(plugin_id, dispatch, items);
+        }
         Ok(())
     }
 
@@ -840,7 +901,7 @@ pub struct PluginSessionManager {
     pub(crate) telemetry: Option<Arc<TelemetryHandle>>,
     pub(crate) mounts: PluginMountRegistry,
     pub(crate) search_index: Arc<RwLock<FeatureSearchIndex>>,
-    pub(crate) wasm_host: Arc<WasmPluginHost>,
+    pub(crate) wasm_host: LazyWasmHost,
     pub(crate) model_broker: Arc<RwLock<ModelBroker>>,
     pub(crate) faults: Arc<Mutex<FaultInjectionConfig>>,
     pub(crate) clipboard: RwLock<Arc<dyn ClipboardProvider>>,
@@ -851,7 +912,7 @@ pub struct PluginSessionManager {
     pub(crate) loaded_plugins: RwLock<HashMap<String, LoadedPlugin>>,
     pub(crate) app_catalog: RwLock<HashMap<String, LauncherApp>>,
     pub(crate) preload_sessions: Mutex<HashMap<String, Arc<ActivePreloadSession>>>,
-    pub(crate) list_sessions: Mutex<HashMap<String, ListModeSession>>,
+    pub(crate) list_sessions: Mutex<HashMap<String, crate::list_mode::ListModeSession>>,
     pub(crate) active_list_session_by_plugin: Mutex<HashMap<String, String>>,
     pub(crate) active_list_sinks: Mutex<HashMap<String, Arc<dyn ListPushSink>>>,
     pub(crate) dynamic_features: RwLock<HashMap<String, Vec<Feature>>>,
@@ -860,9 +921,10 @@ pub struct PluginSessionManager {
     pub(crate) active_ai_aborts: Mutex<HashMap<String, Arc<AtomicBool>>>,
     pub(crate) clipboard_history: Mutex<Vec<ClipboardHistoryItem>>,
     pub(crate) launcher_state: Mutex<HostLauncherState>,
-    pub(crate) icon_analysis_cache: Mutex<HashMap<String, Option<bool>>>,
+    pub(crate) icon_analysis_cache: Mutex<IconAnalysisCache>,
     pub(crate) node_compat_gap_count: AtomicU64,
     pub(crate) session_seq: AtomicU64,
+    pub(crate) main_push_pages: crate::main_push_page::MainPushPages,
 }
 
 impl std::fmt::Debug for PluginSessionManager {
@@ -879,12 +941,14 @@ impl std::fmt::Debug for PluginSessionManager {
 
 impl PluginSessionManager {
     /// Creates a new [`PluginSessionManager`] wired to shared core engines.
-    #[must_use]
-    pub fn new(deps: SessionDependencies<'_>) -> Arc<Self> {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::PluginError::Http`] if building the shared HTTP client fails.
+    pub fn try_new(deps: SessionDependencies<'_>) -> crate::Result<Arc<Self>> {
         let http_client = reqwest::Client::builder()
             .timeout(Duration::from_secs(DEFAULT_HTTP_TIMEOUT_SECS))
-            .build()
-            .unwrap_or_default();
+            .build()?;
         let execution_mode = resolve_env_execution_mode();
         let initial_launcher_state = crate::session_ops::load_host_launcher_state(&deps.storage);
         let manager = Arc::new(Self {
@@ -893,7 +957,7 @@ impl PluginSessionManager {
             telemetry: deps.telemetry,
             mounts: deps.mounts,
             search_index: deps.search_index,
-            wasm_host: deps.wasm_host,
+            wasm_host: LazyWasmHost::default(),
             model_broker: deps.model_broker,
             faults: deps.faults,
             clipboard: RwLock::new(Arc::new(SystemClipboard)),
@@ -913,14 +977,15 @@ impl PluginSessionManager {
             active_ai_aborts: Mutex::new(HashMap::new()),
             clipboard_history: Mutex::new(Vec::new()),
             launcher_state: Mutex::new(initial_launcher_state),
-            icon_analysis_cache: Mutex::new(HashMap::new()),
+            icon_analysis_cache: Mutex::new(IconAnalysisCache::default()),
             node_compat_gap_count: AtomicU64::new(0),
             session_seq: AtomicU64::new(0),
+            main_push_pages: crate::main_push_page::MainPushPages::default(),
         });
         if let Ok(mut guard) = manager.self_weak.lock() {
             *guard = Arc::downgrade(&manager);
         }
-        manager
+        Ok(manager)
     }
 
     /// Replaces the host window/dialog/notification controller (used on live Tauri setup).
@@ -970,11 +1035,9 @@ impl PluginSessionManager {
     ///
     /// # Errors
     ///
-    /// Returns an error string if mounting the plugin root or rebuilding the search index fails.
-    pub fn register_loaded_plugin(&self, plugin: LoadedPlugin) -> std::result::Result<(), String> {
-        self.mounts
-            .register_root(&plugin.id, &plugin.root_dir)
-            .map_err(|e| format!("failed to mount plugin '{}': {e}", plugin.id))?;
+    /// Returns [`crate::PluginError`] if mounting the plugin root or rebuilding the search index fails.
+    pub fn register_loaded_plugin(&self, plugin: LoadedPlugin) -> crate::Result<()> {
+        self.mounts.register_root(&plugin.id, &plugin.root_dir)?;
         if let Ok(mut guard) = self.loaded_plugins.write() {
             guard.insert(plugin.id.clone(), plugin);
         }
@@ -985,8 +1048,8 @@ impl PluginSessionManager {
     ///
     /// # Errors
     ///
-    /// Returns an error string if rebuilding the search index fails.
-    pub fn register_apps(&self, apps: Vec<LauncherApp>) -> std::result::Result<(), String> {
+    /// Returns [`crate::PluginError`] if rebuilding the search index fails.
+    pub fn register_apps(&self, apps: Vec<LauncherApp>) -> crate::Result<()> {
         if let Ok(mut guard) = self.app_catalog.write() {
             for app in apps {
                 let code = format!("app:{}", app.name);
@@ -1091,12 +1154,12 @@ impl PluginSessionManager {
     ///
     /// # Errors
     ///
-    /// Returns an error string if compiling any feature command regex fails or locks are poisoned.
-    pub fn rebuild_search_index(&self) -> std::result::Result<(), String> {
+    /// Returns [`crate::PluginError`] if compiling any feature command regex fails or locks are poisoned.
+    pub fn rebuild_search_index(&self) -> crate::Result<()> {
         let mut all_features: Vec<FeatureEntry> = self
             .base_features
             .read()
-            .map_err(|_| "base features lock poisoned".to_string())?
+            .map_err(|_| crate::PluginError::LockPoisoned("base_features"))?
             .clone();
 
         if let Ok(apps) = self.app_catalog.read() {
@@ -1136,7 +1199,7 @@ impl PluginSessionManager {
         let dyn_map = self
             .dynamic_features
             .read()
-            .map_err(|_| "dynamic features lock poisoned".to_string())?;
+            .map_err(|_| crate::PluginError::LockPoisoned("dynamic_features"))?;
         if let Ok(plugins) = self.loaded_plugins.read() {
             let mut sorted_ids: Vec<&String> = plugins.keys().collect();
             sorted_ids.sort();
@@ -1187,11 +1250,11 @@ impl PluginSessionManager {
             }
         }
 
-        let next_index = FeatureSearchIndex::try_build(&all_features).map_err(|e| e.to_string())?;
+        let next_index = FeatureSearchIndex::try_build(&all_features)?;
         let mut idx_guard = self
             .search_index
             .write()
-            .map_err(|_| "search index lock poisoned".to_string())?;
+            .map_err(|_| crate::PluginError::LockPoisoned("search_index"))?;
         *idx_guard = next_index;
         Ok(())
     }
@@ -1223,10 +1286,14 @@ impl PluginSessionManager {
         out
     }
 
-    pub(crate) fn featured_home_items_raw(&self, limit: usize) -> Vec<LauncherHit> {
-        let cap = limit.clamp(1, 54);
+    /// Collects ordered built-in plugin, third-party ZTools plugin, and popular desktop app hits.
+    /// When `register_icons` is `false` (for initial pin seeding), icon presence is still inspected
+    /// without mutating `self.mounts`.
+    fn collect_curated_buckets(
+        &self,
+        register_icons: bool,
+    ) -> (Vec<LauncherHit>, Vec<LauncherHit>, Vec<LauncherHit>) {
         let platform = current_ztools_platform();
-
         let mut map_local_icon = |local_path: &Path| -> Option<String> {
             if local_path
                 .extension()
@@ -1234,8 +1301,12 @@ impl PluginSessionManager {
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
             {
                 None
-            } else {
+            } else if register_icons {
                 self.mounts.register_icon(local_path)
+            } else {
+                local_path
+                    .is_file()
+                    .then(|| local_path.to_string_lossy().into_owned())
             }
         };
 
@@ -1289,30 +1360,38 @@ impl PluginSessionManager {
                     .as_deref()
                     .filter(|s| !s.is_empty())
                     .map_or_else(|| app.path.clone(), ToString::to_string);
-                let icon = app
-                    .icon_path
-                    .as_deref()
-                    .and_then(|p| self.mounts.register_icon(p));
-                app_hits.push(LauncherHit {
-                    feature_code: format!("app:{}", app.name),
-                    plugin_id: "system-apps".to_string(),
-                    label: app.name.clone(),
-                    plugin_name: "Application".to_string(),
-                    description: explain.clone(),
-                    icon,
-                    kind: Some("app".to_string()),
-                    score: 0,
-                    match_type: "featured".to_string(),
-                    confidence: 1.0,
-                    explain,
-                    icon_is_dark: None,
-                    target_path: Some(app.path.clone()),
-                    is_pinned: None,
-                    is_recommendation_pinned: None,
-                    use_count: None,
-                });
+                let icon = if register_icons {
+                    app.icon_path
+                        .as_deref()
+                        .and_then(|p| self.mounts.register_icon(p))
+                } else {
+                    None
+                };
+                app_hits.push(
+                    LauncherHit::new(
+                        format!("app:{}", app.name),
+                        "system-apps",
+                        &app.name,
+                        0,
+                        "featured",
+                    )
+                    .with_plugin_name("Application")
+                    .with_description(&explain)
+                    .with_icon(icon)
+                    .with_kind(Some("app".to_string()))
+                    .with_confidence(1.0)
+                    .with_explain(explain)
+                    .with_target_path(Some(app.path.clone())),
+                );
             }
         }
+
+        (builtin_hits, ztools_hits, app_hits)
+    }
+
+    pub(crate) fn featured_home_items_raw(&self, limit: usize) -> Vec<LauncherHit> {
+        let cap = limit.clamp(1, 54);
+        let (builtin_hits, ztools_hits, app_hits) = self.collect_curated_buckets(true);
 
         // Balance the initial 2-row (18-slot) viewport across built-ins, ZTools plugins, and
         // macOS apps, then fill remaining slots up to `cap`.
@@ -1340,13 +1419,7 @@ impl PluginSessionManager {
         for hit in app_iter.by_ref().take(6) {
             push_unique(hit, &mut out);
         }
-        for hit in builtin_iter {
-            push_unique(hit, &mut out);
-        }
-        for hit in ztools_iter {
-            push_unique(hit, &mut out);
-        }
-        for hit in app_iter {
+        for hit in builtin_iter.chain(ztools_iter).chain(app_iter) {
             push_unique(hit, &mut out);
         }
 
@@ -1360,119 +1433,43 @@ impl PluginSessionManager {
 
     /// Computes ~9 balanced curated item references for initial one-time `已固定` seeding.
     pub(crate) fn curated_pinned_seed_candidates(&self) -> Vec<LauncherItemRef> {
+        let (builtin_hits, ztools_hits, app_hits) = self.collect_curated_buckets(false);
         let mut candidates = Vec::with_capacity(9);
         let mut seen: HashSet<(String, String)> = HashSet::with_capacity(9);
-        let platform = current_ztools_platform();
-        let mut map_local_icon = |local_path: &Path| -> Option<String> {
-            if local_path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
-            {
-                None
-            } else {
-                self.mounts.register_icon(local_path)
-            }
-        };
 
-        let mut builtin_refs = Vec::new();
-        let mut ztools_refs = Vec::new();
-        if let Ok(plugins) = self.loaded_plugins.read() {
-            let mut by_builtin: HashMap<&str, &LoadedPlugin> = HashMap::new();
-            let mut others: Vec<&LoadedPlugin> = Vec::new();
-            for plugin in plugins.values() {
-                if let Some(pos) = CURATED_BUILTIN_ORDER.iter().position(|id| *id == plugin.id) {
-                    by_builtin.insert(CURATED_BUILTIN_ORDER[pos], plugin);
-                } else {
-                    others.push(plugin);
+        let mut push_ref =
+            |plugin_id: String, feature_code: String, out: &mut Vec<LauncherItemRef>| {
+                if out.len() >= 9 {
+                    return;
                 }
-            }
-            for builtin_id in CURATED_BUILTIN_ORDER {
-                if let Some(plugin) = by_builtin.get(builtin_id) {
-                    if let Some(hit) = plugin_primary_hit(plugin, platform, &mut map_local_icon) {
-                        builtin_refs.push(LauncherItemRef {
-                            plugin_id: hit.plugin_id,
-                            feature_code: hit.feature_code,
-                        });
-                    }
+                if seen.insert((plugin_id.clone(), feature_code.clone())) {
+                    out.push(LauncherItemRef {
+                        plugin_id,
+                        feature_code,
+                    });
                 }
-            }
-            let mut other_sorted: Vec<(bool, String, LauncherItemRef)> = Vec::new();
-            for plugin in others {
-                if let Some(hit) = plugin_primary_hit(plugin, platform, &mut map_local_icon) {
-                    other_sorted.push((
-                        hit.icon.is_none(),
-                        hit.label.to_ascii_lowercase(),
-                        LauncherItemRef {
-                            plugin_id: hit.plugin_id,
-                            feature_code: hit.feature_code,
-                        },
-                    ));
-                }
-            }
-            other_sorted.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
-            ztools_refs.extend(other_sorted.into_iter().map(|(_, _, r)| r));
-        }
+            };
 
-        let mut app_refs = Vec::new();
-        if let Ok(apps) = self.app_catalog.read() {
-            let mut ranked: Vec<(usize, bool, String, &LauncherApp)> = Vec::new();
-            for app in apps.values() {
-                ranked.push((
-                    popular_app_rank(app),
-                    app.icon_path.is_none(),
-                    app.name.to_ascii_lowercase(),
-                    app,
-                ));
-            }
-            ranked.sort_by(|a, b| {
-                a.0.cmp(&b.0)
-                    .then_with(|| a.1.cmp(&b.1))
-                    .then_with(|| a.2.cmp(&b.2))
-            });
-            for (_, _, _, app) in ranked {
-                app_refs.push(LauncherItemRef {
-                    plugin_id: "system-apps".to_string(),
-                    feature_code: format!("app:{}", app.name),
-                });
-            }
-        }
+        let mut b_iter = builtin_hits.into_iter();
+        let mut z_iter = ztools_hits.into_iter();
+        let mut a_iter = app_hits.into_iter();
 
-        let mut push_ref = |r: LauncherItemRef, out: &mut Vec<LauncherItemRef>| {
-            if out.len() >= 9 {
-                return;
-            }
-            if seen.insert((r.plugin_id.clone(), r.feature_code.clone())) {
-                out.push(r);
-            }
-        };
-
-        let mut b_iter = builtin_refs.into_iter();
-        let mut z_iter = ztools_refs.into_iter();
-        let mut a_iter = app_refs.into_iter();
-
-        for r in b_iter.by_ref().take(3) {
-            push_ref(r, &mut candidates);
+        for h in b_iter.by_ref().take(3) {
+            push_ref(h.plugin_id, h.feature_code, &mut candidates);
         }
-        for r in z_iter.by_ref().take(3) {
-            push_ref(r, &mut candidates);
+        for h in z_iter.by_ref().take(3) {
+            push_ref(h.plugin_id, h.feature_code, &mut candidates);
         }
-        for r in a_iter.by_ref().take(3) {
-            push_ref(r, &mut candidates);
+        for h in a_iter.by_ref().take(3) {
+            push_ref(h.plugin_id, h.feature_code, &mut candidates);
         }
-        for r in b_iter.chain(z_iter).chain(a_iter) {
-            push_ref(r, &mut candidates);
+        for h in b_iter.chain(z_iter).chain(a_iter) {
+            push_ref(h.plugin_id, h.feature_code, &mut candidates);
         }
         if candidates.len() < 9 {
             if let Ok(base) = self.base_features.read() {
                 for feat in base.iter() {
-                    push_ref(
-                        LauncherItemRef {
-                            plugin_id: feat.plugin_id.clone(),
-                            feature_code: feat.code.clone(),
-                        },
-                        &mut candidates,
-                    );
+                    push_ref(feat.plugin_id.clone(), feat.code.clone(), &mut candidates);
                 }
             }
         }
@@ -1889,24 +1886,16 @@ where
     } else {
         entry.explain
     };
-    Some(LauncherHit {
-        feature_code: entry.code,
-        plugin_id: plugin.id.clone(),
-        label,
-        plugin_name: plugin.name.clone(),
-        description: description.clone(),
-        icon: entry.icon,
-        kind: Some(classify_plugin_kind(plugin).to_string()),
-        score: 0,
-        match_type: "featured".to_string(),
-        confidence: 1.0,
-        explain: description,
-        icon_is_dark: None,
-        target_path: Some(plugin.root_dir.to_string_lossy().into_owned()),
-        is_pinned: None,
-        is_recommendation_pinned: None,
-        use_count: None,
-    })
+    Some(
+        LauncherHit::new(entry.code, &plugin.id, label, 0, "featured")
+            .with_plugin_name(&plugin.name)
+            .with_description(&description)
+            .with_icon(entry.icon)
+            .with_kind(Some(classify_plugin_kind(plugin).to_string()))
+            .with_confidence(1.0)
+            .with_explain(description)
+            .with_target_path(Some(plugin.root_dir.to_string_lossy().into_owned())),
+    )
 }
 
 fn popular_app_rank(app: &LauncherApp) -> usize {

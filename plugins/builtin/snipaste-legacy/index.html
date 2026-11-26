@@ -1,24 +1,25 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Snipaste Pro (Legacy Compat)</title>
+    <title data-en="Snipaste Pro (Legacy Compat)">截图辅助与取色（兼容版）</title>
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
     <main id="app" class="plugin-shell">
       <header class="plugin-header">
         <div>
-          <h1>Snipaste &amp; Color Inspector</h1>
-          <p class="subtitle">Color format converter, pinned notes, and OCR quick actions</p>
+          <h1 data-en="Snipaste &amp; Color Inspector">截图辅助与取色</h1>
+          <p class="subtitle" data-en="Color format converter, pinned notes, and OCR quick actions">色值转换、置顶笔记和 OCR 快捷操作</p>
         </div>
-        <span id="enter-mode" class="badge">Ready</span>
+        <span id="enter-mode" class="badge" data-en="Ready">就绪</span>
+        <button type="button" class="btn btn-ghost" data-language-toggle lang="en">English</button>
       </header>
 
       <section class="panel-card">
         <div class="section-head">
-          <h2>Color Inspector</h2>
+          <h2 data-en="Color Inspector">色值检查</h2>
           <span id="color-preview-hex" class="mono muted">#5b21b6</span>
         </div>
         <div class="color-row">
@@ -27,7 +28,7 @@
             id="color-input"
             class="input mono"
             type="text"
-            aria-label="Color value (HEX or RGB)"
+            aria-label="颜色值（HEX 或 RGB）" data-en-aria-label="Color value (HEX or RGB)"
             value="#5b21b6"
             placeholder="#5b21b6 or rgb(91, 33, 182)"
           />
@@ -36,39 +37,40 @@
           <div class="conv-item">
             <span class="conv-label">HEX</span>
             <code id="out-hex" class="conv-val">#5B21B6</code>
-            <button type="button" class="btn btn-ghost copy-conv" data-target="out-hex">Copy</button>
+            <button type="button" class="btn btn-ghost copy-conv" data-target="out-hex" data-en="Copy">复制</button>
           </div>
           <div class="conv-item">
             <span class="conv-label">RGB</span>
             <code id="out-rgb" class="conv-val">rgb(91, 33, 182)</code>
-            <button type="button" class="btn btn-ghost copy-conv" data-target="out-rgb">Copy</button>
+            <button type="button" class="btn btn-ghost copy-conv" data-target="out-rgb" data-en="Copy">复制</button>
           </div>
           <div class="conv-item">
             <span class="conv-label">HSL</span>
             <code id="out-hsl" class="conv-val">hsl(263, 69%, 42%)</code>
-            <button type="button" class="btn btn-ghost copy-conv" data-target="out-hsl">Copy</button>
+            <button type="button" class="btn btn-ghost copy-conv" data-target="out-hsl" data-en="Copy">复制</button>
           </div>
         </div>
       </section>
 
       <section class="panel-card">
-        <h2>Pinned Floating Notes</h2>
+        <h2 data-en="Pinned Floating Notes">置顶笔记</h2>
         <form id="pin-form" class="pin-form">
           <input
             id="pin-input"
             class="input"
             type="text"
-            aria-label="Text or color code to pin"
-            placeholder="Pin text, color hex, or OCR note..."
+            aria-label="要置顶的文本或颜色值" data-en-aria-label="Text or color code to pin"
+            placeholder="置顶文本、十六进制色值或 OCR 笔记…" data-en-placeholder="Pin text, color hex, or OCR note..."
             required
           />
-          <button class="btn btn-primary" type="submit">Pin Note</button>
+          <button class="btn btn-primary" type="submit" data-en="Pin Note">置顶笔记</button>
         </form>
         <div id="status" class="status hidden" role="status" aria-live="polite"></div>
-        <ul id="pins" class="pin-list" aria-label="Pinned items"></ul>
-        <div id="empty" class="empty-state hidden">No pinned items yet.</div>
+        <ul id="pins" class="pin-list" aria-label="置顶条目" data-en-aria-label="Pinned items"></ul>
+        <div id="empty" class="empty-state hidden" data-en="No pinned items yet.">暂无置顶条目。</div>
       </section>
     </main>
+    <script src="./plugin-language.js"></script>
     <script defer src="./main.js"></script>
   </body>
 </html>

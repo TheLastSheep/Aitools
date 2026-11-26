@@ -1,45 +1,47 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Terminal Launchpad</title>
+    <title data-en="Terminal Launchpad">终端快捷命令</title>
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
     <main id="app" class="plugin-shell">
       <header class="plugin-header">
         <div>
-          <h1>Terminal Launchpad</h1>
-          <p class="subtitle">Project working directories and command shortcuts</p>
+          <h1 data-en="Terminal Launchpad">终端快捷命令</h1>
+          <p class="subtitle" data-en="Project working directories and command shortcuts">管理项目工作目录和常用命令</p>
         </div>
-        <span id="count-badge" class="badge">0 shortcuts</span>
+        <span id="count-badge" class="badge" data-en="0 shortcuts">0 条快捷命令</span>
+        <button type="button" class="btn btn-ghost" data-language-toggle lang="en">English</button>
       </header>
 
       <input
         id="filter"
         class="input"
         type="search"
-        aria-label="Filter terminal shortcuts"
-        placeholder="Search shortcut name, cwd, or command..."
+        aria-label="筛选终端快捷命令" data-en-aria-label="Filter terminal shortcuts"
+        placeholder="搜索名称、目录或命令…" data-en-placeholder="Search shortcut name, cwd, or command..."
       />
 
       <form id="shortcut-form" class="shortcut-form">
         <div class="form-row">
-          <input id="name-input" class="input" type="text" placeholder="Shortcut name (e.g. dev-api)" required />
-          <input id="cwd-input" class="input mono" type="text" placeholder="Working dir (optional, e.g. ~/code/app)" />
+          <input id="name-input" class="input" type="text" placeholder="快捷命令名称（如 dev-api）" data-en-placeholder="Shortcut name (e.g. dev-api)" required />
+          <input id="cwd-input" class="input mono" type="text" placeholder="工作目录（可选，如 ~/code/app）" data-en-placeholder="Working dir (optional, e.g. ~/code/app)" />
         </div>
         <div class="form-row">
-          <input id="cmd-input" class="input mono" type="text" placeholder="Command (e.g. pnpm dev --port 3000)" required />
-          <button class="btn btn-primary" type="submit">Add Shortcut</button>
+          <input id="cmd-input" class="input mono" type="text" placeholder="命令（如 pnpm dev --port 3000）" data-en-placeholder="Command (e.g. pnpm dev --port 3000)" required />
+          <button class="btn btn-primary" type="submit" data-en="Add Shortcut">新增快捷命令</button>
         </div>
       </form>
 
       <div id="status" class="status hidden" role="status" aria-live="polite"></div>
 
-      <ul id="shortcuts" class="item-list" aria-label="Saved terminal shortcuts"></ul>
-      <div id="empty" class="empty-state hidden">No terminal shortcuts saved yet.</div>
+      <ul id="shortcuts" class="item-list" aria-label="已保存的终端快捷命令" data-en-aria-label="Saved terminal shortcuts"></ul>
+      <div id="empty" class="empty-state hidden" data-en="No terminal shortcuts saved yet.">还没有保存快捷命令。</div>
     </main>
+    <script src="./plugin-language.js"></script>
     <script type="module" src="./main.js"></script>
   </body>
 </html>

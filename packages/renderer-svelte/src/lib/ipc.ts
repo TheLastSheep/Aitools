@@ -11,10 +11,10 @@ export interface ContextChip {
   value: string;
 }
 
+/** Display data for a file chip. Native paths are verified again in Rust. */
 export interface PastedFileItem {
   name: string;
   path: string;
-  isDirectory: boolean;
 }
 
 export interface QuickAgentAction {
@@ -194,12 +194,17 @@ export interface AgentTurnResult {
   completed_nodes?: Record<string, unknown>;
 }
 
+/** Launcher identity and optional native file selection sent to the host. */
 export interface LaunchItemParams {
   featureCode: string;
   pluginId: string;
   query: string;
+  filePaths?: string[];
+  imageDataUrl?: string;
   kind?: string;
   traceId?: string;
+  /** Matched `mainPush` cmd type (SPEC-015-R8); the host infers it otherwise. */
+  cmdType?: "text" | "regex" | "over";
 }
 
 export interface SearchListModeParams {
@@ -673,17 +678,26 @@ function previewFilterHits(query: string): LauncherHit[] {
   return [...textMatches, ...regexMatches, ...recMatches];
 }
 
+/**
+ * Searches text or, when given OS paths, the host's file commands.
+ * @example await searchFeatures("", false, false, ["/tmp/sample.pdf"]);
+ */
 export async function searchFeatures(
   query: string,
   tabPressed: boolean,
   submitted: boolean,
+  filePaths?: string[],
+  imageSelected?: boolean,
 ): Promise<LauncherDecision> {
   const res = await invokeSafe<LauncherDecision>("plugin:aitools|search_features", {
     query,
     tabPressed,
     submitted,
+    filePaths,
+    imageSelected,
   });
   if (res) return res;
+  if (imageSelected) return { deterministic_results: { matches: [], top_confidence: 0 } };
 
   if (tabPressed || (submitted && query.trim().startsWith("@"))) {
     return { promote_to_agent: { reason: tabPressed ? "tab_pressed" : "at_mention_prefix", query } };
@@ -849,6 +863,10 @@ export async function revealInFinder(pluginId: string, featureCode: string): Pro
   return Boolean(hit?.target_path);
 }
 
+/**
+ * Launches one command, preserving native input separately from the filter text.
+ * @example await launchItem({ featureCode: "format", pluginId: "json-codec", query: "{}" });
+ */
 export async function launchItem(
   params: LaunchItemParams,
   onListPush?: (ev: ListPushEvent) => void,
@@ -863,8 +881,11 @@ export async function launchItem(
       featureCode: params.featureCode,
       pluginId: params.pluginId,
       query: params.query,
+      filePaths: params.filePaths,
+      imageDataUrl: params.imageDataUrl,
       kind: params.kind,
       traceId: params.traceId,
+      cmdType: params.cmdType,
       onListEvent,
     });
   }

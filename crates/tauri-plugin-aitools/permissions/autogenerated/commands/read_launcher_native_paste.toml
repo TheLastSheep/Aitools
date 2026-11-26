@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-read-launcher-native-paste"
+description = "Enables the read_launcher_native_paste command without any pre-configured scope."
+commands.allow = ["read_launcher_native_paste"]
+
+[[permission]]
+identifier = "deny-read-launcher-native-paste"
+description = "Denies the read_launcher_native_paste command without any pre-configured scope."
+commands.deny = ["read_launcher_native_paste"]

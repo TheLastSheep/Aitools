@@ -4,6 +4,8 @@
   "version": "1.0.0",
   "description": "High-frequency Rust/Wasm Unix timestamp converter and deterministic expression calculator.",
   "runtime": "rust-wasm",
+  "targets": ["desktop", "mobile"],
+  "mobile_entry": "app.tbox.convert",
   "wasm_entry": "plugin.wasm",
   "permissions": ["clipboard.read", "clipboard.write"],
   "features": [

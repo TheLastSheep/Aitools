@@ -1,3 +1,5 @@
+const { text: t } = window.pluginLanguage;
+
 const invoke = window.__TAURI_INTERNALS__?.invoke;
 const LOCAL_KEY = "aitools:preview:clipboard-history";
 
@@ -100,7 +102,7 @@ function render() {
     const meta = document.createElement("span");
     meta.className = "clip-meta";
     const timeStr = item.createdAt ? new Date(item.createdAt).toLocaleString() : item._id;
-    meta.textContent = item.pinned ? `Pinned · ${timeStr}` : timeStr;
+    meta.textContent = item.pinned ? t(`已置顶 · ${timeStr}`, `Pinned · ${timeStr}`) : timeStr;
 
     const actions = document.createElement("div");
     actions.className = "clip-actions";
@@ -108,20 +110,20 @@ function render() {
     const copyBtn = document.createElement("button");
     copyBtn.type = "button";
     copyBtn.className = "btn btn-ghost";
-    copyBtn.textContent = "Copy";
+    copyBtn.textContent = t("复制", "Copy");
     copyBtn.addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(item.text);
-        showStatus("Copied snippet to clipboard.", "success");
+        showStatus(t("已将片段复制到剪贴板。", "Copied snippet to clipboard."), "success");
       } catch {
-        showStatus("Clipboard write unavailable in this context.", "error");
+        showStatus(t("此处无法写入剪贴板。", "Clipboard write unavailable in this context."), "error");
       }
     });
 
     const pinBtn = document.createElement("button");
     pinBtn.type = "button";
     pinBtn.className = "btn btn-ghost";
-    pinBtn.textContent = item.pinned ? "Unpin" : "Pin";
+    pinBtn.textContent = item.pinned ? t("取消置顶", "Unpin") : t("置顶", "Pin");
     pinBtn.addEventListener("click", async () => {
       try {
         await dbPut({
@@ -138,7 +140,7 @@ function render() {
     const delBtn = document.createElement("button");
     delBtn.type = "button";
     delBtn.className = "btn btn-ghost btn-danger";
-    delBtn.textContent = "Delete";
+    delBtn.textContent = t("删除", "Delete");
     delBtn.addEventListener("click", async () => {
       try {
         await dbRemove(item._id, item._rev);
@@ -156,14 +158,14 @@ function render() {
 }
 
 async function refresh() {
-  showStatus("Loading clipboard history...");
+  showStatus(t("正在加载剪贴板历史…", "Loading clipboard history..."));
   try {
     const raw = await dbAllDocs("clip:");
     allDocs = (raw || []).map(unwrapDoc);
     showStatus("");
     render();
   } catch (err) {
-    showStatus(`Failed to load clips: ${err}`, "error");
+    showStatus(t(`加载片段失败：${err}`, `Failed to load clips: ${err}`), "error");
   }
 }
 
@@ -177,10 +179,10 @@ addFormEl.addEventListener("submit", async (e) => {
       data: { text, pinned: false, createdAt: Date.now() },
     });
     newClipEl.value = "";
-    showStatus("Snippet saved.", "success");
+    showStatus(t("片段已保存。", "Snippet saved."), "success");
     await refresh();
   } catch (err) {
-    showStatus(`Failed to save snippet: ${err}`, "error");
+    showStatus(t(`保存片段失败：${err}`, `Failed to save snippet: ${err}`), "error");
   }
 });
 
@@ -201,15 +203,15 @@ for (const tab of tabEls) {
 summarizeBtn.addEventListener("click", async () => {
   const sample = allDocs.slice(0, 8).map((d) => `- ${d.text.slice(0, 140)}`).join("\n");
   if (!sample) {
-    showStatus("Save or copy clips before summarizing.", "error");
+    showStatus(t("请先保存或复制片段再总结。", "Save or copy clips before summarizing."), "error");
     return;
   }
   summarizeBtn.disabled = true;
   summaryEl.className = "summary-box";
-  summaryEl.textContent = "Summarizing recent clips...";
+  summaryEl.textContent = t("正在总结最近的片段…", "Summarizing recent clips...");
   try {
     if (!invoke) {
-      summaryEl.textContent = `Preview summary (${allDocs.length} clip(s)):\n${sample}`;
+      summaryEl.textContent = t(`总结预览（${allDocs.length} 个片段）：\n${sample}`, `Preview summary (${allDocs.length} clip(s)):\n${sample}`);
       return;
     }
     const output = await invoke("plugin:aitools|ai_chat", {
@@ -222,7 +224,7 @@ summarizeBtn.addEventListener("click", async () => {
     summaryEl.textContent = typeof output === "string" ? output : JSON.stringify(output, null, 2);
   } catch (err) {
     summaryEl.className = "summary-box hidden";
-    showStatus(`AI summary failed: ${err}`, "error");
+    showStatus(t(`AI 总结失败：${err}`, `AI summary failed: ${err}`), "error");
   } finally {
     summarizeBtn.disabled = false;
   }
@@ -237,3 +239,5 @@ globalThis.addEventListener("aitools:context-enter", (e) => {
 });
 
 void refresh();
+
+window.pluginLanguage.onChange(render);

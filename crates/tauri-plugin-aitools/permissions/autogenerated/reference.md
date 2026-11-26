@@ -11,6 +11,9 @@ Default permissions for the aitools Tauri plugin
 - `allow-reveal-in-finder`
 - `allow-zero-query-suggestions`
 - `allow-launch-item`
+- `allow-dismiss-list-session`
+- `allow-query-main-push`
+- `allow-select-main-push`
 - `allow-search-list-mode`
 - `allow-select-list-item`
 - `allow-sync-ztools-dir`
@@ -191,6 +194,32 @@ Enables the db_remove command without any pre-configured scope.
 <td>
 
 Denies the db_remove command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aitools:allow-dismiss-list-session`
+
+</td>
+<td>
+
+Enables the dismiss_list_session command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aitools:deny-dismiss-list-session`
+
+</td>
+<td>
+
+Denies the dismiss_list_session command without any pre-configured scope.
 
 </td>
 </tr>
@@ -432,6 +461,84 @@ Denies the launcher_mutate_state command without any pre-configured scope.
 <tr>
 <td>
 
+`aitools:allow-query-main-push`
+
+</td>
+<td>
+
+Enables the query_main_push command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aitools:deny-query-main-push`
+
+</td>
+<td>
+
+Denies the query_main_push command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aitools:allow-read-launcher-copied-files`
+
+</td>
+<td>
+
+Enables the read_launcher_copied_files command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aitools:deny-read-launcher-copied-files`
+
+</td>
+<td>
+
+Denies the read_launcher_copied_files command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aitools:allow-read-launcher-native-paste`
+
+</td>
+<td>
+
+Enables the read_launcher_native_paste command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aitools:deny-read-launcher-native-paste`
+
+</td>
+<td>
+
+Denies the read_launcher_native_paste command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `aitools:allow-resolve-hitl-step`
 
 </td>
@@ -581,6 +688,32 @@ Enables the select_list_item command without any pre-configured scope.
 <td>
 
 Denies the select_list_item command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aitools:allow-select-main-push`
+
+</td>
+<td>
+
+Enables the select_main_push command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aitools:deny-select-main-push`
+
+</td>
+<td>
+
+Denies the select_main_push command without any pre-configured scope.
 
 </td>
 </tr>

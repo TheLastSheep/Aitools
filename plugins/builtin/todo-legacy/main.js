@@ -1,3 +1,5 @@
+const { text: t } = window.pluginLanguage;
+
 const LOCAL_KEY = "aitools:preview:todo-legacy";
 
 const formEl = document.getElementById("todo-form");
@@ -59,7 +61,7 @@ function loadDocs() {
         return raw.map(unwrapTodo);
       }
     } catch (err) {
-      showStatus(`Storage read error: ${err}`, "error");
+      showStatus(t(`读取存储失败：${err}`, `Storage read error: ${err}`), "error");
     }
   }
   return readLocal()
@@ -72,7 +74,7 @@ function putDoc(doc) {
   if (db) {
     const res = db.put(doc);
     if (res && res.error) {
-      throw new Error(res.message || res.name || "Failed to save todo");
+      throw new Error(res.message || res.name || t("保存待办事项失败", "Failed to save todo"));
     }
     return res;
   }
@@ -90,7 +92,7 @@ function removeDoc(doc) {
   if (db) {
     const res = db.remove(doc);
     if (res && res.error) {
-      throw new Error(res.message || res.name || "Failed to delete todo");
+      throw new Error(res.message || res.name || t("删除待办事项失败", "Failed to delete todo"));
     }
     return res;
   }
@@ -108,7 +110,7 @@ function render() {
     .sort((a, b) => Number(a.done) - Number(b.done) || b.createdAt - a.createdAt);
 
   const remaining = todos.filter((t) => !t.done).length;
-  summaryCountEl.textContent = `${remaining} remaining`;
+  summaryCountEl.textContent = t(`剩余 ${remaining} 项`, `${remaining} remaining`);
 
   listEl.innerHTML = "";
   emptyEl.classList.toggle("hidden", visible.length > 0);
@@ -147,7 +149,7 @@ function render() {
     const delBtn = document.createElement("button");
     delBtn.type = "button";
     delBtn.className = "btn btn-ghost btn-danger";
-    delBtn.textContent = "Delete";
+    delBtn.textContent = t("删除", "Delete");
     delBtn.addEventListener("click", () => {
       try {
         removeDoc(item);
@@ -220,3 +222,5 @@ if (bridge && typeof bridge.onPluginEnter === "function") {
 }
 
 refresh();
+
+window.pluginLanguage.onChange(render);

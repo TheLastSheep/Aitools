@@ -1,3 +1,5 @@
+const { text: t } = window.pluginLanguage;
+
 const LOCAL_KEY = "aitools:preview:snipaste-legacy";
 
 const enterModeEl = document.getElementById("enter-mode");
@@ -33,13 +35,13 @@ function copyTextSafe(text) {
   const bridge = getBridge();
   if (bridge && typeof bridge.copyText === "function") {
     bridge.copyText(text);
-    showStatus(`Copied "${text}"`, "success");
+    showStatus(t(`已复制「${text}」`, `Copied "${text}"`), "success");
     return;
   }
   if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
     void navigator.clipboard.writeText(text).then(
-      () => showStatus(`Copied "${text}"`, "success"),
-      () => showStatus("Clipboard copy unavailable in this context.", "error"),
+      () => showStatus(t(`已复制「${text}」`, `Copied "${text}"`), "success"),
+      () => showStatus(t("此处无法写入剪贴板。", "Clipboard copy unavailable in this context."), "error"),
     );
   }
 }
@@ -163,7 +165,7 @@ function savePin(text) {
   if (db) {
     const res = db.put(doc);
     if (res && res.error) {
-      throw new Error(res.message || "Failed to save pin");
+      throw new Error(res.message || t("保存置顶笔记失败", "Failed to save pin"));
     }
     return;
   }
@@ -198,13 +200,13 @@ function renderPins() {
     const copyBtn = document.createElement("button");
     copyBtn.type = "button";
     copyBtn.className = "btn btn-ghost";
-    copyBtn.textContent = "Copy";
+    copyBtn.textContent = t("复制", "Copy");
     copyBtn.addEventListener("click", () => copyTextSafe(item.text));
 
     const delBtn = document.createElement("button");
     delBtn.type = "button";
     delBtn.className = "btn btn-ghost btn-danger";
-    delBtn.textContent = "Unpin";
+    delBtn.textContent = t("取消置顶", "Unpin");
     delBtn.addEventListener("click", () => {
       removePin(item);
       refreshPins();
@@ -251,7 +253,7 @@ const bridge = getBridge();
 if (bridge && typeof bridge.onPluginEnter === "function") {
   bridge.onPluginEnter((action) => {
     if (!action) return;
-    enterModeEl.textContent = action.code || "Active";
+    enterModeEl.textContent = action.code || t("已启动", "Active");
     if (typeof action.payload === "string" && action.payload.trim()) {
       const payload = action.payload.trim();
       if (parseColor(payload)) {
@@ -267,3 +269,5 @@ if (bridge && typeof bridge.onPluginEnter === "function") {
 
 updateColor(colorInputEl.value);
 refreshPins();
+
+window.pluginLanguage.onChange(renderPins);

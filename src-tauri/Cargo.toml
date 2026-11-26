@@ -4,6 +4,24 @@ version = "1.0.0"
 edition = "2021"
 description = "Tauri v2 desktop host shell for aitools"
 
+[features]
+transient-host-experiment = ["tauri-plugin-aitools/hidden-window-fixture"]
+native-preview = ["transient-host-experiment", "dep:dispatch2", "dep:global-hotkey", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-core-foundation", "dep:objc2-foundation", "dep:objc2-quartz-core", "dep:tempfile"]
+
+[[bin]]
+name = "aitools-native-owner"
+path = "src/native_preview_owner.rs"
+required-features = ["native-preview"]
+
+[[bin]]
+name = "aitools-native-worker"
+path = "src/native_preview_worker.rs"
+required-features = ["native-preview"]
+
+[[example]]
+name = "transient_host_worker"
+required-features = ["transient-host-experiment"]
+
 [lib]
 name = "aitools_desktop_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
@@ -27,5 +45,25 @@ tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"
 tracing = { workspace = true }
 
+[target.'cfg(target_os = "macos")'.dependencies]
+tokio = { workspace = true }
+tempfile = { version = "3", optional = true }
+dispatch2 = { version = "0.3", optional = true }
+global-hotkey = { version = "0.8", optional = true }
+objc2 = { version = "0.6", optional = true }
+objc2-app-kit = { optional = true, version = "0.3", default-features = false, features = ["std", "NSAccessibilityProtocols", "NSApplication", "NSButton", "NSColor", "NSControl", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSPanel", "NSResponder", "NSText", "NSTextField", "NSTextInputClient", "NSTextView", "NSView", "NSWindow", "objc2-quartz-core"] }
+objc2-core-foundation = { optional = true, version = "0.3", default-features = false, features = ["std", "CFRunLoop", "CFString"] }
+objc2-foundation = { optional = true, version = "0.3", default-features = false, features = ["std", "NSDate", "NSRunLoop", "NSString"] }
+objc2-quartz-core = { optional = true, version = "0.3", default-features = false, features = ["std", "CALayer", "CATextLayer", "objc2-core-foundation"] }
+
 [dev-dependencies]
 tempfile = "3"
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+dispatch2 = "0.3"
+global-hotkey = "0.8"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSAccessibilityProtocols", "NSApplication", "NSButton", "NSColor", "NSControl", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSPanel", "NSResponder", "NSText", "NSTextField", "NSTextInputClient", "NSTextView", "NSView", "NSWindow", "objc2-quartz-core"] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFRunLoop", "CFString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSDate", "NSRunLoop", "NSString"] }
+objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CATextLayer", "objc2-core-foundation"] }

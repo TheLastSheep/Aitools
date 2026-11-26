@@ -1,4 +1,5 @@
 import type { ContextChip, LauncherHit, QuickAgentAction, ResolvedTheme } from "./ipc";
+import type { MainPushGroup, MainPushItem, MainPushRow } from "./mainPush";
 
 export interface HighlightSegment {
   text: string;
@@ -13,11 +14,13 @@ export type NavigationSectionType =
   | "bestSearch"
   | "bestMatch"
   | "recommendation"
+  | "mainPush"
   | "listItem";
 
 export type NavigationGridItem =
   | { kind: "suggestion"; action: QuickAgentAction }
-  | { kind: "hit"; hit: LauncherHit };
+  | { kind: "hit"; hit: LauncherHit }
+  | { kind: "mainPush"; group: MainPushGroup; item: MainPushItem };
 
 export interface NavigationGridRow {
   type: NavigationSectionType;
@@ -39,6 +42,8 @@ export interface BuildAggregateGridOptions {
   searchResultsExpanded: boolean;
   bestMatchesExpanded: boolean;
   recommendationsExpanded: boolean;
+  /** One row per pushed item, after the recommendations (SPEC-015-R8). */
+  mainPushRows?: MainPushRow[];
   columns?: number;
   defaultRows?: number;
 }
@@ -273,6 +278,7 @@ export function buildAggregateNavigationGrid(
       ),
       columns,
     );
+    rows.push(...(options.mainPushRows ?? []));
     return rows;
   }
 
@@ -338,7 +344,7 @@ export function getSectionSelectedIndex(
   }
   const startRow = grid.findIndex((r) => r.type === sectionType);
   if (startRow < 0) return -1;
-  if (sectionType === "suggestion" || sectionType === "listItem") {
+  if (sectionType === "suggestion" || sectionType === "listItem" || sectionType === "mainPush") {
     return selectedRow - startRow;
   }
   return (selectedRow - startRow) * columns + selectedCol;

@@ -9,10 +9,8 @@ use aitools_ai::broker::{ExecutionBackend, ModelProfileKind};
 use aitools_ai::launcher::LauncherHit;
 use aitools_core::{
     AttachmentRecord, Cmd, Document, Feature, LoadedPlugin, PluginDataQuery, PluginDataRemove,
-    PluginDataWriteResult, PluginRuntimeTier, StorageEngine,
+    PluginDataWriteResult, StorageEngine,
 };
-use aitools_js_bridge::{CallbackTable, ListItem, ListPushEvent, ListPushSink, PreloadLoadInfo};
-use aitools_native::app_catalog::launch_application;
 use aitools_native::context::{capture_frontmost_snapshot, CopiedFileEntry};
 use aitools_native::icon_analysis::{analyze_icon_data_url, analyze_icon_path};
 use aitools_wasm_host::{WasmInstanceHandle, WasmPluginHost};
@@ -24,10 +22,10 @@ use tracing::info_span;
 
 use crate::session::{
     block_on_async, now_unix_ms, ClipboardHistoryItem, HomeSectionsResponse, HostLauncherState,
-    KeychainApiKeyProvider, LaunchResult, LauncherItemRef, LauncherStateMutation, ListModeSession,
-    ListSearchResponse, PluginSessionManager, SelectListResult, SyncOpError,
-    DEFAULT_HTTP_TIMEOUT_SECS, MAX_CLIPBOARD_HISTORY,
+    KeychainApiKeyProvider, LauncherItemRef, LauncherStateMutation, PluginSessionManager,
+    SyncOpError, DEFAULT_HTTP_TIMEOUT_SECS, MAX_CLIPBOARD_HISTORY,
 };
+use crate::PluginError;
 
 const HOST_LAUNCHER_BUCKET: &str = "__host_launcher__";
 const DOC_RECENT_HISTORY: &str = "recent_history";
@@ -39,51 +37,6 @@ const MAX_RECENT_HISTORY: usize = 36;
 const MAX_ICON_ANALYSIS_CACHE: usize = 4096;
 
 impl PluginSessionManager {
-    /// Handles `callbackSetList(items)` emitted by Tier-2/Tier-3 preload runtimes.
-    pub fn handle_callback_set_list(&self, plugin_id: &str, items: Vec<ListItem>) {
-        let session_id = self
-            .active_list_session_by_plugin
-            .lock()
-            .ok()
-            .and_then(|g| g.get(plugin_id).cloned())
-            .unwrap_or_else(|| format!("list-{plugin_id}"));
-
-        let mut feature_code = plugin_id.to_string();
-        if let Ok(mut sessions) = self.list_sessions.lock() {
-            if let Some(sess) = sessions.get_mut(&session_id) {
-                sess.items = items.clone();
-                feature_code = sess.feature_code.clone();
-            } else {
-                sessions.insert(
-                    session_id.clone(),
-                    ListModeSession {
-                        feature_code: feature_code.clone(),
-                        items: items.clone(),
-                        out_plugin: false,
-                        hide_main: false,
-                    },
-                );
-            }
-        }
-
-        let handle = CallbackTable::new().register(plugin_id, &feature_code, "list");
-        let event = ListPushEvent {
-            trace_id: session_id.clone(),
-            plugin_id: plugin_id.to_string(),
-            handle,
-            items: items.clone(),
-        };
-        if let Ok(sinks) = self.active_list_sinks.lock() {
-            if let Some(sink) = sinks.get(plugin_id) {
-                sink.push_list(event.clone());
-            }
-        }
-        self.window_controller().emit_event(
-            "aitools://list-push",
-            serde_json::to_value(event).unwrap_or(Value::Null),
-        );
-    }
-
     /// Unified dispatcher serving both `aitools-sync://<plugin_id>/<op>` and preload `HostBridgeHandler` calls (`SPEC-015-R5`/`R6`).
     ///
     /// # Errors
@@ -125,8 +78,7 @@ impl PluginSessionManager {
                 .unwrap_or(plugin_id);
             let click_code = payload.get("clickFeatureCode").and_then(Value::as_str);
             self.window_controller()
-                .show_notification(title, body, click_code)
-                .map_err(|e| SyncOpError::new(500, e))?;
+                .show_notification(title, body, click_code)?;
             return Ok(json!(true));
         }
         if let Some(win_sub) = op.strip_prefix("window/") {
@@ -693,18 +645,6 @@ impl PluginSessionManager {
                     let entry = flags.entry(plugin_id.to_string()).or_insert((false, false));
                     entry.0 = true;
                 }
-                if let Some(sid) = self
-                    .active_list_session_by_plugin
-                    .lock()
-                    .ok()
-                    .and_then(|g| g.get(plugin_id).cloned())
-                {
-                    if let Ok(mut sessions) = self.list_sessions.lock() {
-                        if let Some(sess) = sessions.get_mut(&sid) {
-                            sess.out_plugin = true;
-                        }
-                    }
-                }
                 ctl.eval_plugin_lifecycle(plugin_id, "pluginOut", json!(is_kill), Value::Null);
                 if is_kill {
                     let removed = self
@@ -759,18 +699,6 @@ impl PluginSessionManager {
             let entry = flags.entry(plugin_id.to_string()).or_insert((false, false));
             entry.1 = true;
         }
-        if let Some(sid) = self
-            .active_list_session_by_plugin
-            .lock()
-            .ok()
-            .and_then(|g| g.get(plugin_id).cloned())
-        {
-            if let Ok(mut sessions) = self.list_sessions.lock() {
-                if let Some(sess) = sessions.get_mut(&sid) {
-                    sess.hide_main = true;
-                }
-            }
-        }
     }
 
     fn find_redirect_target(&self, label_or_code: &str) -> Option<(String, String)> {
@@ -806,8 +734,7 @@ impl PluginSessionManager {
                     .get("url")
                     .and_then(Value::as_str)
                     .ok_or_else(|| SyncOpError::bad_request("missing url"))?;
-                ctl.open_external(url)
-                    .map_err(|e| SyncOpError::new(500, e))?;
+                ctl.open_external(url)?;
                 Ok(json!(true))
             }
             "openPath" => {
@@ -815,7 +742,7 @@ impl PluginSessionManager {
                     .get("path")
                     .and_then(Value::as_str)
                     .ok_or_else(|| SyncOpError::bad_request("missing path"))?;
-                ctl.open_path(path).map_err(|e| SyncOpError::new(500, e))?;
+                ctl.open_path(path)?;
                 Ok(json!(true))
             }
             "showItemInFolder" => {
@@ -823,8 +750,7 @@ impl PluginSessionManager {
                     .get("path")
                     .and_then(Value::as_str)
                     .ok_or_else(|| SyncOpError::bad_request("missing path"))?;
-                ctl.show_item_in_folder(path)
-                    .map_err(|e| SyncOpError::new(500, e))?;
+                ctl.show_item_in_folder(path)?;
                 Ok(json!(true))
             }
             "beep" => {
@@ -984,15 +910,11 @@ impl PluginSessionManager {
         let ctl = self.window_controller();
         match sub {
             "showOpenDialog" => {
-                let paths = ctl
-                    .show_open_dialog(payload)
-                    .map_err(|e| SyncOpError::new(500, e))?;
+                let paths = ctl.show_open_dialog(payload)?;
                 Ok(serde_json::to_value(paths).unwrap_or(Value::Null))
             }
             "showSaveDialog" => {
-                let path = ctl
-                    .show_save_dialog(payload)
-                    .map_err(|e| SyncOpError::new(500, e))?;
+                let path = ctl.show_save_dialog(payload)?;
                 Ok(serde_json::to_value(path).unwrap_or(Value::Null))
             }
             _ => Err(SyncOpError::not_found(format!(
@@ -1207,386 +1129,16 @@ impl PluginSessionManager {
         Ok(outcome)
     }
 
-    /// Launches a desktop app, WebView plugin, headless ZTools list/command feature, Wasm module, or macro (`SPEC-016-R2`).
-    ///
-    /// # Errors
-    ///
-    /// Returns a descriptive error string if launching the target fails.
-    pub fn launch_item(
-        &self,
-        feature_code: &str,
-        plugin_id: &str,
-        query: &str,
-        kind: Option<&str>,
-        trace_id: Option<&str>,
-        list_sink: Option<Arc<dyn ListPushSink>>,
-    ) -> std::result::Result<LaunchResult, String> {
-        let trace = trace_id.unwrap_or("launch-0");
-        let _span = info_span!(
-            "launch_item",
-            plugin_id = %plugin_id,
-            feature_code = %feature_code,
-            trace_id = %trace
-        )
-        .entered();
-
-        // 1. OS Application Launch
-        if plugin_id == "system-apps" || kind == Some("app") || feature_code.starts_with("app:") {
-            let app = self
-                .app_catalog
-                .read()
-                .map_err(|_| "app catalog lock poisoned".to_string())?
-                .get(feature_code)
-                .cloned();
-            let app_name = app.as_ref().map_or_else(
-                || feature_code.trim_start_matches("app:").to_string(),
-                |a| a.name.clone(),
-            );
-            let target = app.as_ref().map_or_else(
-                || app_name.clone(),
-                |a| {
-                    if Path::new(&a.path).exists() {
-                        a.path.clone()
-                    } else {
-                        a.bundle_id.clone().unwrap_or_else(|| a.path.clone())
-                    }
-                },
-            );
-            launch_application(&target)
-                .map_err(|e| format!("failed to launch '{app_name}': {e}"))?;
-            let _ = self.window_controller().hide_main_window();
-            let effective_plugin = if plugin_id.trim().is_empty() {
-                "system-apps"
-            } else {
-                plugin_id
-            };
-            self.record_successful_launch(effective_plugin, feature_code);
-            return Ok(LaunchResult::LaunchedApp {
-                app_name,
-                hide_main: Some(true),
-            });
-        }
-
-        // 2. Workflow Macro Launch
-        if kind == Some("macro") || feature_code.starts_with("macro:") {
-            self.record_successful_launch(plugin_id, feature_code);
-            return Ok(LaunchResult::MacroStarted {
-                macro_id: feature_code.trim_start_matches("macro:").to_string(),
-                trace_id: trace.to_string(),
-            });
-        }
-
-        let plugin = self
-            .loaded_plugin(plugin_id)
-            .ok_or_else(|| format!("plugin '{plugin_id}' is not installed or indexed"))?;
-
-        // 3. Tier-3 Sandboxed Wasm Execution
-        if plugin.tier == PluginRuntimeTier::RustWasm
-            || (plugin.wasm_entry.is_some() && plugin.main.is_none())
-        {
-            let inject_fuel = self
-                .faults
-                .lock()
-                .is_ok_and(|f| f.inject_wasm_fuel_exhaustion);
-            if inject_fuel {
-                return Err("DSH fault injected: Wasmtime out of fuel".to_string());
-            }
-            let wasm_rel = plugin
-                .wasm_entry
-                .as_deref()
-                .ok_or_else(|| format!("wasm plugin '{plugin_id}' missing wasm_entry"))?;
-            let wasm_path = plugin.root_dir.join(wasm_rel);
-            let output =
-                execute_wasm_plugin(&self.wasm_host, plugin_id, feature_code, query, &wasm_path)?;
-            self.record_successful_launch(&plugin.id, feature_code);
-            return Ok(LaunchResult::WasmResult {
-                plugin_id: plugin.id,
-                feature_code: feature_code.to_string(),
-                output,
-            });
-        }
-
-        // 4. WebView UI Plugin (`main` HTML or external URL, optionally paired with `preload.js`)
-        if let Some(ref entry_path) = plugin.main {
-            let exported_props = if plugin.preload.is_some() {
-                let (rt, info) = self
-                    .get_or_load_preload_session(&plugin.id)
-                    .map_err(|e| e.message)?;
-                let action = build_enter_action(&plugin, feature_code, query);
-                let _ = rt.enter(feature_code, &action);
-                info.exported_props
-            } else {
-                Vec::new()
-            };
-            let action = build_enter_action(&plugin, feature_code, query);
-            let window_label =
-                self.window_controller()
-                    .open_plugin_window(crate::session::PluginWindowSpec {
-                        plugin_id: &plugin.id,
-                        entry_path,
-                        title: &plugin.name,
-                        width: f64::from(plugin.window_width),
-                        height: f64::from(plugin.window_height),
-                        exported_props: &exported_props,
-                        init_action: Some(action),
-                    })?;
-            let _ = self.window_controller().hide_main_window();
-            self.record_successful_launch(&plugin.id, feature_code);
-            return Ok(LaunchResult::OpenedWindow {
-                plugin_id: plugin.id,
-                window_label,
-                hide_main: Some(true),
-            });
-        }
-
-        // 5. Headless Preload Plugin (ZTools `mode: "list"` or `mode: "none"`)
-        if plugin.preload.is_some() {
-            if let Some(sink) = list_sink {
-                if let Ok(mut sinks) = self.active_list_sinks.lock() {
-                    sinks.insert(plugin.id.clone(), sink);
-                }
-            }
-            let session_id = format!(
-                "list-{}",
-                self.session_seq.fetch_add(1, Ordering::Relaxed) + 1
-            );
-            if let Ok(mut active) = self.active_list_session_by_plugin.lock() {
-                active.insert(plugin.id.clone(), session_id.clone());
-            }
-            if let Ok(mut sessions) = self.list_sessions.lock() {
-                sessions.insert(
-                    session_id.clone(),
-                    ListModeSession {
-                        feature_code: feature_code.to_string(),
-                        items: Vec::new(),
-                        out_plugin: false,
-                        hide_main: false,
-                    },
-                );
-            }
-
-            let (rt, info) = self
-                .get_or_load_preload_session(&plugin.id)
-                .map_err(|e| e.message)?;
-            let action = build_enter_action(&plugin, feature_code, query);
-            let enter_val = rt
-                .enter(feature_code, &action)
-                .map_err(|e| format!("preload onPluginEnter failed: {e}"))?;
-
-            let is_declared_list = is_list_mode_feature(&info, feature_code, kind);
-            let session_items = self
-                .list_sessions
-                .lock()
-                .ok()
-                .and_then(|g| g.get(&session_id).map(|s| s.items.clone()))
-                .unwrap_or_default();
-            let returned_items = extract_list_items_from_value(&enter_val);
-            let items = if !session_items.is_empty() {
-                session_items
-            } else {
-                returned_items
-            };
-
-            if is_declared_list || !items.is_empty() {
-                if let Ok(mut sessions) = self.list_sessions.lock() {
-                    if let Some(sess) = sessions.get_mut(&session_id) {
-                        sess.items = items.clone();
-                    }
-                }
-                let placeholder = format!("Search {}...", plugin.name);
-                let plugin_icon = self.resolve_feature_icon_uri(&plugin, feature_code);
-                let plugin_icon_is_dark = plugin_icon
-                    .as_deref()
-                    .and_then(|uri| self.analyze_plugin_icon_cached(uri));
-                self.record_successful_launch(&plugin.id, feature_code);
-                return Ok(LaunchResult::ListMode {
-                    session_id,
-                    plugin_id: plugin.id,
-                    plugin_name: plugin.name,
-                    feature_code: feature_code.to_string(),
-                    placeholder: Some(placeholder),
-                    items,
-                    plugin_icon,
-                    plugin_icon_is_dark,
-                });
-            }
-
-            if let Ok(mut sessions) = self.list_sessions.lock() {
-                sessions.remove(&session_id);
-            }
-            let message = extract_headless_message(&enter_val);
-            self.record_successful_launch(&plugin.id, feature_code);
-            return Ok(LaunchResult::ExecutedHeadless {
-                plugin_id: plugin.id,
-                feature_code: feature_code.to_string(),
-                message,
-                output: (!enter_val.is_null()).then_some(enter_val),
-                hide_main: Some(true),
-            });
-        }
-
-        Err(format!(
-            "plugin '{}' has neither HTML main, Wasm entry, nor preload entry",
-            plugin.id
-        ))
-    }
-
-    /// Queries an active ZTools `mode: "list"` preload session (`SPEC-015-R3`, `SPEC-016-R2`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an error string if the preload session cannot be found or `search()` fails.
-    pub fn search_list_mode(
-        &self,
-        session_id: &str,
-        plugin_id: &str,
-        feature_code: &str,
-        query: &str,
-        list_sink: Option<Arc<dyn ListPushSink>>,
-    ) -> std::result::Result<ListSearchResponse, String> {
-        if let Some(sink) = list_sink {
-            if let Ok(mut sinks) = self.active_list_sinks.lock() {
-                sinks.insert(plugin_id.to_string(), sink);
-            }
-        }
-        if let Ok(mut active) = self.active_list_session_by_plugin.lock() {
-            active.insert(plugin_id.to_string(), session_id.to_string());
-        }
-        if let Ok(mut sessions) = self.list_sessions.lock() {
-            if let Some(sess) = sessions.get_mut(session_id) {
-                sess.items.clear();
-            } else {
-                sessions.insert(
-                    session_id.to_string(),
-                    ListModeSession {
-                        feature_code: feature_code.to_string(),
-                        items: Vec::new(),
-                        out_plugin: false,
-                        hide_main: false,
-                    },
-                );
-            }
-        }
-
-        let (rt, _) = self
-            .get_or_load_preload_session(plugin_id)
-            .map_err(|e| e.message)?;
-        let plugin = self.loaded_plugin(plugin_id);
-        let action = plugin.map_or_else(
-            || json!({ "code": feature_code, "type": "text", "payload": query, "from": "main" }),
-            |p| build_enter_action(&p, feature_code, query),
-        );
-        let search_val = rt
-            .search(feature_code, &action, query)
-            .map_err(|e| format!("list search failed: {e}"))?;
-
-        let pushed = self
-            .list_sessions
-            .lock()
-            .ok()
-            .and_then(|g| g.get(session_id).map(|s| s.items.clone()))
-            .unwrap_or_default();
-        let returned = extract_list_items_from_value(&search_val);
-        let items = if !pushed.is_empty() { pushed } else { returned };
-
-        if let Ok(mut sessions) = self.list_sessions.lock() {
-            if let Some(sess) = sessions.get_mut(session_id) {
-                sess.items = items.clone();
-            }
-        }
-        Ok(ListSearchResponse {
-            session_id: session_id.to_string(),
-            items,
-        })
-    }
-
-    /// Dispatches item selection inside an active ZTools `mode: "list"` session (`SPEC-015-R3`, `SPEC-016-R2`).
-    ///
-    /// # Errors
-    ///
-    /// Returns an error string if the preload session fails to process the selection.
-    pub fn select_list_item(
-        &self,
-        session_id: &str,
-        plugin_id: &str,
-        feature_code: &str,
-        item: Value,
-        index: usize,
-    ) -> std::result::Result<SelectListResult, String> {
-        if let Ok(mut flags) = self.window_flag_hints.lock() {
-            flags.insert(plugin_id.to_string(), (false, false));
-        }
-        if let Ok(mut active) = self.active_list_session_by_plugin.lock() {
-            active.insert(plugin_id.to_string(), session_id.to_string());
-        }
-        if let Ok(mut sessions) = self.list_sessions.lock() {
-            if let Some(sess) = sessions.get_mut(session_id) {
-                sess.items.clear();
-                sess.out_plugin = false;
-                sess.hide_main = false;
-            }
-        }
-
-        let (rt, _) = self
-            .get_or_load_preload_session(plugin_id)
-            .map_err(|e| e.message)?;
-        let plugin = self.loaded_plugin(plugin_id);
-        let action = plugin.map_or_else(
-            || json!({ "code": feature_code, "type": "text", "payload": "", "from": "main" }),
-            |p| build_enter_action(&p, feature_code, ""),
-        );
-        let mut item_payload = item;
-        if let Some(obj) = item_payload.as_object_mut() {
-            obj.entry("index".to_string())
-                .or_insert_with(|| json!(index));
-        }
-        let select_val = rt
-            .select(feature_code, &action, &item_payload)
-            .map_err(|e| format!("list select failed: {e}"))?;
-
-        let (out_flag, hide_flag) = self
-            .window_flag_hints
-            .lock()
-            .ok()
-            .and_then(|g| g.get(plugin_id).copied())
-            .unwrap_or((false, false));
-        let pushed_items = self
-            .list_sessions
-            .lock()
-            .ok()
-            .and_then(|g| g.get(session_id).map(|s| s.items.clone()))
-            .unwrap_or_default();
-        let returned_items = extract_list_items_from_value(&select_val);
-        let next_items = if !pushed_items.is_empty() {
-            Some(pushed_items)
-        } else if !returned_items.is_empty() {
-            Some(returned_items)
-        } else {
-            None
-        };
-
-        let out_plugin = next_items.is_none() || out_flag;
-        let hide_main = hide_flag;
-        let message = extract_headless_message(&select_val);
-        Ok(SelectListResult {
-            ok: true,
-            out_plugin: Some(out_plugin),
-            hide_main: Some(hide_main),
-            message,
-            items: next_items,
-        })
-    }
-
     /// Returns persisted zero-query launcher home sections (`recent`, `pinned`, `featured`)
     /// enriched with monochrome icon adaptation, target path, pin flags, and usage counts (`SPEC-016-R2`).
     ///
     /// # Errors
     ///
-    /// Returns an error string if seeding or reading persisted LMDB launcher state fails.
+    /// Returns [`PluginError`] if seeding or reading persisted LMDB launcher state fails.
     pub fn launcher_home_sections(
         &self,
         limit: Option<usize>,
-    ) -> std::result::Result<HomeSectionsResponse, String> {
+    ) -> crate::Result<HomeSectionsResponse> {
         self.ensure_pinned_seeded()?;
         let cap = limit.unwrap_or(27).clamp(1, 54);
         let snap = self.snapshot_launcher_state();
@@ -1627,39 +1179,53 @@ impl PluginSessionManager {
     ///
     /// # Errors
     ///
-    /// Returns an error string if the mutation references empty identifiers, the lock is poisoned,
-    /// or LMDB persistence fails.
+    /// Returns [`PluginError::InvalidInput`] if the mutation references empty identifiers,
+    /// [`PluginError::LockPoisoned`] if synchronization fails, or [`PluginError::Persistence`] /
+    /// [`PluginError::Core`] if LMDB persistence fails.
     pub fn launcher_mutate_state(
         &self,
         mutation: LauncherStateMutation,
-    ) -> std::result::Result<HomeSectionsResponse, String> {
-        if matches!(
+    ) -> crate::Result<HomeSectionsResponse> {
+        // Precompute initial seed candidates outside `launcher_state` lock so we never nest
+        // `launcher_state -> loaded_plugins / app_catalog`.
+        let needs_seed = matches!(
             mutation,
             LauncherStateMutation::Pin { .. } | LauncherStateMutation::Unpin { .. }
-        ) {
-            self.ensure_pinned_seeded()?;
-        }
+        ) && !self
+            .launcher_state
+            .lock()
+            .map_err(|_| PluginError::LockPoisoned("launcher_state"))?
+            .pinned_initialized;
+        let seed_candidates = if needs_seed {
+            self.curated_pinned_seed_candidates()
+        } else {
+            Vec::new()
+        };
 
         {
             let mut state = self
                 .launcher_state
                 .lock()
-                .map_err(|_| "launcher state lock poisoned".to_string())?;
+                .map_err(|_| PluginError::LockPoisoned("launcher_state"))?;
+            if !state.pinned_initialized && !seed_candidates.is_empty() {
+                state.pinned_items = seed_candidates;
+                state.pinned_initialized = true;
+            }
             match mutation {
                 LauncherStateMutation::Pin {
                     plugin_id,
                     feature_code,
                 } => {
-                    validate_item_ref(&plugin_id, &feature_code)?;
+                    let (pid, fcode) = validate_item_ref(&plugin_id, &feature_code)?;
                     state.pinned_initialized = true;
                     if !state
                         .pinned_items
                         .iter()
-                        .any(|r| r.plugin_id == plugin_id && r.feature_code == feature_code)
+                        .any(|r| r.plugin_id == pid && r.feature_code == fcode)
                     {
                         state.pinned_items.push(LauncherItemRef {
-                            plugin_id,
-                            feature_code,
+                            plugin_id: pid,
+                            feature_code: fcode,
                         });
                     }
                     persist_pinned_items(&self.storage, &state)?;
@@ -1668,27 +1234,28 @@ impl PluginSessionManager {
                     plugin_id,
                     feature_code,
                 } => {
-                    validate_item_ref(&plugin_id, &feature_code)?;
+                    let (pid, fcode) = validate_item_ref(&plugin_id, &feature_code)?;
                     state.pinned_initialized = true;
                     state
                         .pinned_items
-                        .retain(|r| !(r.plugin_id == plugin_id && r.feature_code == feature_code));
+                        .retain(|r| !(r.plugin_id == pid && r.feature_code == fcode));
                     persist_pinned_items(&self.storage, &state)?;
                 }
                 LauncherStateMutation::ReorderPinned { items } => {
+                    let normalized = validate_and_dedupe_item_refs(items)?;
                     state.pinned_initialized = true;
-                    state.pinned_items = dedupe_item_refs(items);
+                    state.pinned_items = normalized;
                     persist_pinned_items(&self.storage, &state)?;
                 }
                 LauncherStateMutation::RemoveRecent {
                     plugin_id,
                     feature_code,
                 } => {
-                    validate_item_ref(&plugin_id, &feature_code)?;
+                    let (pid, fcode) = validate_item_ref(&plugin_id, &feature_code)?;
                     state
                         .recent_history
-                        .retain(|r| !(r.plugin_id == plugin_id && r.feature_code == feature_code));
-                    state.removed_recent_keys.insert((plugin_id, feature_code));
+                        .retain(|r| !(r.plugin_id == pid && r.feature_code == fcode));
+                    state.removed_recent_keys.insert((pid, fcode));
                     persist_recent_history(&self.storage, &state)?;
                     persist_removed_recent_keys(&self.storage, &state)?;
                 }
@@ -1696,15 +1263,15 @@ impl PluginSessionManager {
                     plugin_id,
                     feature_code,
                 } => {
-                    validate_item_ref(&plugin_id, &feature_code)?;
+                    let (pid, fcode) = validate_item_ref(&plugin_id, &feature_code)?;
                     if !state
                         .recommendation_pinned
                         .iter()
-                        .any(|r| r.plugin_id == plugin_id && r.feature_code == feature_code)
+                        .any(|r| r.plugin_id == pid && r.feature_code == fcode)
                     {
                         state.recommendation_pinned.push(LauncherItemRef {
-                            plugin_id,
-                            feature_code,
+                            plugin_id: pid,
+                            feature_code: fcode,
                         });
                         persist_recommendation_pinned(&self.storage, &state)?;
                     }
@@ -1713,11 +1280,11 @@ impl PluginSessionManager {
                     plugin_id,
                     feature_code,
                 } => {
-                    validate_item_ref(&plugin_id, &feature_code)?;
+                    let (pid, fcode) = validate_item_ref(&plugin_id, &feature_code)?;
                     let before = state.recommendation_pinned.len();
                     state
                         .recommendation_pinned
-                        .retain(|r| !(r.plugin_id == plugin_id && r.feature_code == feature_code));
+                        .retain(|r| !(r.plugin_id == pid && r.feature_code == fcode));
                     if state.recommendation_pinned.len() != before {
                         persist_recommendation_pinned(&self.storage, &state)?;
                     }
@@ -1726,11 +1293,11 @@ impl PluginSessionManager {
                     plugin_id,
                     feature_code,
                 } => {
-                    validate_item_ref(&plugin_id, &feature_code)?;
+                    let (pid, fcode) = validate_item_ref(&plugin_id, &feature_code)?;
                     if let Some(pos) = state
                         .recommendation_pinned
                         .iter()
-                        .position(|r| r.plugin_id == plugin_id && r.feature_code == feature_code)
+                        .position(|r| r.plugin_id == pid && r.feature_code == fcode)
                     {
                         if pos > 0 {
                             let item = state.recommendation_pinned.remove(pos);
@@ -1751,36 +1318,23 @@ impl PluginSessionManager {
     ///
     /// # Errors
     ///
-    /// Returns an error string if spawning `/usr/bin/open -R` (or the host file manager) fails.
-    pub fn reveal_in_finder(
-        &self,
-        plugin_id: &str,
-        feature_code: &str,
-    ) -> std::result::Result<bool, String> {
+    /// Returns [`PluginError`] if canonicalizing or invoking the host file manager fails.
+    /// Returns `Ok(false)` for an unknown or missing target. `Ok(true)` means the
+    /// request was handed to the platform, not that a selection was observed.
+    pub fn reveal_in_finder(&self, plugin_id: &str, feature_code: &str) -> crate::Result<bool> {
         let Some(raw_path) = self.resolve_target_path(plugin_id, feature_code) else {
             return Ok(false);
         };
-        let candidate = Path::new(&raw_path);
-        if !candidate.exists() {
-            return Ok(false);
-        }
-        let canonical =
-            std::fs::canonicalize(candidate).unwrap_or_else(|_| candidate.to_path_buf());
-        #[cfg(target_os = "macos")]
-        {
-            let status = std::process::Command::new("/usr/bin/open")
-                .arg("-R")
-                .arg(&canonical)
-                .status()
-                .map_err(|e| format!("failed to run /usr/bin/open -R: {e}"))?;
-            Ok(status.success())
-        }
-        #[cfg(not(target_os = "macos"))]
-        {
-            self.window_controller()
-                .show_item_in_folder(&canonical.to_string_lossy())?;
-            Ok(true)
-        }
+        let canonical = match std::fs::canonicalize(raw_path) {
+            Ok(path) => path,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.into()),
+        };
+        let path = canonical.to_str().ok_or_else(|| {
+            PluginError::InvalidInput("The file location cannot be represented as UTF-8".into())
+        })?;
+        self.window_controller().show_item_in_folder(path)?;
+        Ok(true)
     }
 
     /// Enriches `hits` with host metadata (`kind`, `icon_is_dark`, `target_path`, pin flags, `use_count`).
@@ -1794,32 +1348,27 @@ impl PluginSessionManager {
     pub fn enrich_and_rank_search_hits(&self, hits: &mut [LauncherHit]) {
         let snap = self.snapshot_launcher_state();
         self.enrich_hits_with_snapshot(hits, &snap);
-        hits.sort_by(|a, b| {
-            let key_a = (a.plugin_id.clone(), a.feature_code.clone());
-            let key_b = (b.plugin_id.clone(), b.feature_code.clone());
-            let pin_rank_a = if a.match_type == "over" {
-                snap.rec_pin_index
-                    .get(&key_a)
+        let pin_ranks: HashMap<(&str, &str), usize> = snap
+            .rec_pin_index
+            .iter()
+            .map(|((pid, fcode), &idx)| ((pid.as_str(), fcode.as_str()), idx))
+            .collect();
+        hits.sort_by_cached_key(|hit| {
+            let is_over = hit.match_type == "over";
+            let pin_rank = if is_over {
+                pin_ranks
+                    .get(&(hit.plugin_id.as_str(), hit.feature_code.as_str()))
                     .copied()
                     .unwrap_or(usize::MAX)
             } else {
                 usize::MAX
             };
-            let pin_rank_b = if b.match_type == "over" {
-                snap.rec_pin_index
-                    .get(&key_b)
-                    .copied()
-                    .unwrap_or(usize::MAX)
-            } else {
-                usize::MAX
-            };
-            let count_a = a.use_count.unwrap_or(0);
-            let count_b = b.use_count.unwrap_or(0);
-
-            Reverse(a.score)
-                .cmp(&Reverse(b.score))
-                .then_with(|| pin_rank_a.cmp(&pin_rank_b))
-                .then_with(|| Reverse(count_a).cmp(&Reverse(count_b)))
+            (
+                is_over,
+                pin_rank,
+                Reverse(hit.score),
+                Reverse(hit.use_count.unwrap_or(0)),
+            )
         });
     }
 
@@ -1834,12 +1383,15 @@ impl PluginSessionManager {
         }
         let cache_key = format!("{:x}", Sha256::digest(trimmed.as_bytes()));
         if let Ok(guard) = self.icon_analysis_cache.lock() {
-            if let Some(&cached) = guard.get(&cache_key) {
+            if let Some(&cached) = guard.entries.get(&cache_key) {
                 return cached;
             }
         }
 
-        let computed = if trimmed.starts_with("data:image/") {
+        let computed = if trimmed
+            .get(..11)
+            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("data:image/"))
+        {
             analyze_icon_data_url(trimmed).icon_is_dark_hint()
         } else if let Some(icon_id) = trimmed
             .strip_prefix("aitools-plugin://__app_icon__/")
@@ -1870,10 +1422,7 @@ impl PluginSessionManager {
         };
 
         if let Ok(mut guard) = self.icon_analysis_cache.lock() {
-            if guard.len() >= MAX_ICON_ANALYSIS_CACHE {
-                guard.clear();
-            }
-            guard.insert(cache_key, computed);
+            guard.insert_bounded(cache_key, computed, MAX_ICON_ANALYSIS_CACHE);
         }
         computed
     }
@@ -1907,7 +1456,7 @@ impl PluginSessionManager {
         None
     }
 
-    fn record_successful_launch(&self, plugin_id: &str, feature_code: &str) {
+    pub(crate) fn record_successful_launch(&self, plugin_id: &str, feature_code: &str) {
         let pid = plugin_id.trim();
         let fcode = feature_code.trim();
         if pid.is_empty() || fcode.is_empty() {
@@ -1947,7 +1496,7 @@ impl PluginSessionManager {
         }
     }
 
-    pub(crate) fn ensure_pinned_seeded(&self) -> std::result::Result<(), String> {
+    pub(crate) fn ensure_pinned_seeded(&self) -> crate::Result<()> {
         let already_initialized = self
             .launcher_state
             .lock()
@@ -1962,7 +1511,7 @@ impl PluginSessionManager {
         let mut state = self
             .launcher_state
             .lock()
-            .map_err(|_| "launcher state lock poisoned".to_string())?;
+            .map_err(|_| PluginError::LockPoisoned("launcher_state"))?;
         if !state.pinned_initialized {
             state.pinned_items = seed_candidates;
             state.pinned_initialized = true;
@@ -2034,24 +1583,21 @@ impl PluginSessionManager {
             .ok()
             .and_then(|index| index.feature_meta(&item.plugin_id, &item.feature_code));
         if let Some(meta) = meta {
-            return Some(LauncherHit {
-                feature_code: item.feature_code.clone(),
-                plugin_id: item.plugin_id.clone(),
-                label: meta.label,
-                plugin_name: meta.plugin_name,
-                description: meta.explain.clone(),
-                icon: meta.icon,
-                kind: self.classify_hit_kind(&item.plugin_id, &item.feature_code),
-                score,
-                match_type: section_match_type.to_string(),
-                confidence: 1.0,
-                explain: meta.explain,
-                icon_is_dark: None,
-                target_path: None,
-                is_pinned: None,
-                is_recommendation_pinned: None,
-                use_count: None,
-            });
+            return Some(
+                LauncherHit::new(
+                    &item.feature_code,
+                    &item.plugin_id,
+                    meta.label,
+                    score,
+                    section_match_type,
+                )
+                .with_plugin_name(meta.plugin_name)
+                .with_description(&meta.explain)
+                .with_icon(meta.icon)
+                .with_kind(self.classify_hit_kind(&item.plugin_id, &item.feature_code))
+                .with_confidence(1.0)
+                .with_explain(meta.explain),
+            );
         }
 
         if item.plugin_id == "system-apps" || item.feature_code.starts_with("app:") {
@@ -2071,24 +1617,22 @@ impl PluginSessionManager {
                         .icon_path
                         .as_deref()
                         .and_then(|p| self.mounts.register_icon(p));
-                    return Some(LauncherHit {
-                        feature_code: lookup,
-                        plugin_id: "system-apps".to_string(),
-                        label: app.name.clone(),
-                        plugin_name: "Application".to_string(),
-                        description: explain.clone(),
-                        icon,
-                        kind: Some("app".to_string()),
-                        score,
-                        match_type: section_match_type.to_string(),
-                        confidence: 1.0,
-                        explain,
-                        icon_is_dark: None,
-                        target_path: Some(app.path.clone()),
-                        is_pinned: None,
-                        is_recommendation_pinned: None,
-                        use_count: None,
-                    });
+                    return Some(
+                        LauncherHit::new(
+                            lookup,
+                            "system-apps",
+                            &app.name,
+                            score,
+                            section_match_type,
+                        )
+                        .with_plugin_name("Application")
+                        .with_description(&explain)
+                        .with_icon(icon)
+                        .with_kind(Some("app".to_string()))
+                        .with_confidence(1.0)
+                        .with_explain(explain)
+                        .with_target_path(Some(app.path.clone())),
+                    );
                 }
             }
             return None;
@@ -2096,30 +1640,26 @@ impl PluginSessionManager {
 
         if item.feature_code.starts_with("macro:") {
             let label = item.feature_code.trim_start_matches("macro:").to_string();
-            return Some(LauncherHit {
-                feature_code: item.feature_code.clone(),
-                plugin_id: item.plugin_id.clone(),
-                label: label.clone(),
-                plugin_name: "Saved Macros".to_string(),
-                description: label.clone(),
-                icon: None,
-                kind: Some("macro".to_string()),
-                score,
-                match_type: section_match_type.to_string(),
-                confidence: 1.0,
-                explain: label,
-                icon_is_dark: None,
-                target_path: None,
-                is_pinned: None,
-                is_recommendation_pinned: None,
-                use_count: None,
-            });
+            return Some(
+                LauncherHit::new(
+                    &item.feature_code,
+                    &item.plugin_id,
+                    &label,
+                    score,
+                    section_match_type,
+                )
+                .with_plugin_name("Saved Macros")
+                .with_description(&label)
+                .with_kind(Some("macro".to_string()))
+                .with_confidence(1.0)
+                .with_explain(label),
+            );
         }
 
         None
     }
 
-    fn resolve_feature_icon_uri(
+    pub(crate) fn resolve_feature_icon_uri(
         &self,
         plugin: &LoadedPlugin,
         feature_code: &str,
@@ -2261,71 +1801,53 @@ pub(crate) fn load_host_launcher_state(storage: &StorageEngine) -> HostLauncherS
     state
 }
 
-fn save_host_doc(
-    storage: &StorageEngine,
-    doc_id: &str,
-    data: Value,
-) -> std::result::Result<(), String> {
+fn save_host_doc(storage: &StorageEngine, doc_id: &str, data: Value) -> crate::Result<()> {
     let existing_rev = storage
-        .get_doc(HOST_LAUNCHER_BUCKET, doc_id)
-        .map_err(|e| e.to_string())?
+        .get_doc(HOST_LAUNCHER_BUCKET, doc_id)?
         .and_then(|d| d.rev);
-    let res = storage
-        .put_doc(
-            HOST_LAUNCHER_BUCKET,
-            Document {
-                id: doc_id.to_string(),
-                rev: existing_rev,
-                data,
-            },
-        )
-        .map_err(|e| e.to_string())?;
+    let res = storage.put_doc(
+        HOST_LAUNCHER_BUCKET,
+        Document {
+            id: doc_id.to_string(),
+            rev: existing_rev,
+            data,
+        },
+    )?;
     if res.error == Some(true) {
-        return Err(res
-            .message
-            .unwrap_or_else(|| format!("failed writing {doc_id} to LMDB")));
+        return Err(PluginError::Persistence(
+            res.message
+                .unwrap_or_else(|| format!("failed writing {doc_id} to LMDB")),
+        ));
     }
     Ok(())
 }
 
-fn persist_recent_history(
-    storage: &StorageEngine,
-    state: &HostLauncherState,
-) -> std::result::Result<(), String> {
+fn persist_recent_history(storage: &StorageEngine, state: &HostLauncherState) -> crate::Result<()> {
     let payload = serde_json::to_value(ItemsDoc {
         items: state.recent_history.clone(),
-    })
-    .map_err(|e| e.to_string())?;
+    })?;
     save_host_doc(storage, DOC_RECENT_HISTORY, payload)
 }
 
-fn persist_pinned_items(
-    storage: &StorageEngine,
-    state: &HostLauncherState,
-) -> std::result::Result<(), String> {
+fn persist_pinned_items(storage: &StorageEngine, state: &HostLauncherState) -> crate::Result<()> {
     let payload = serde_json::to_value(PinnedItemsDoc {
         initialized: state.pinned_initialized,
         items: state.pinned_items.clone(),
-    })
-    .map_err(|e| e.to_string())?;
+    })?;
     save_host_doc(storage, DOC_PINNED_ITEMS, payload)
 }
 
 fn persist_recommendation_pinned(
     storage: &StorageEngine,
     state: &HostLauncherState,
-) -> std::result::Result<(), String> {
+) -> crate::Result<()> {
     let payload = serde_json::to_value(ItemsDoc {
         items: state.recommendation_pinned.clone(),
-    })
-    .map_err(|e| e.to_string())?;
+    })?;
     save_host_doc(storage, DOC_RECOMMENDATION_PINNED, payload)
 }
 
-fn persist_usage_stats(
-    storage: &StorageEngine,
-    state: &HostLauncherState,
-) -> std::result::Result<(), String> {
+fn persist_usage_stats(storage: &StorageEngine, state: &HostLauncherState) -> crate::Result<()> {
     let mut items: Vec<UsageStatEntry> = state
         .usage_stats
         .iter()
@@ -2341,14 +1863,14 @@ fn persist_usage_stats(
             .cmp(&b.plugin_id)
             .then_with(|| a.feature_code.cmp(&b.feature_code))
     });
-    let payload = serde_json::to_value(UsageStatsDoc { items }).map_err(|e| e.to_string())?;
+    let payload = serde_json::to_value(UsageStatsDoc { items })?;
     save_host_doc(storage, DOC_USAGE_STATS, payload)
 }
 
 fn persist_removed_recent_keys(
     storage: &StorageEngine,
     state: &HostLauncherState,
-) -> std::result::Result<(), String> {
+) -> crate::Result<()> {
     let mut items: Vec<LauncherItemRef> = state
         .removed_recent_keys
         .iter()
@@ -2362,26 +1884,51 @@ fn persist_removed_recent_keys(
             .cmp(&b.plugin_id)
             .then_with(|| a.feature_code.cmp(&b.feature_code))
     });
-    let payload = serde_json::to_value(ItemsDoc { items }).map_err(|e| e.to_string())?;
+    let payload = serde_json::to_value(ItemsDoc { items })?;
     save_host_doc(storage, DOC_REMOVED_RECENT_KEYS, payload)
 }
 
-fn validate_item_ref(plugin_id: &str, feature_code: &str) -> std::result::Result<(), String> {
-    if plugin_id.trim().is_empty() || feature_code.trim().is_empty() {
-        return Err("plugin_id and feature_code must not be empty".to_string());
+fn validate_item_ref(plugin_id: &str, feature_code: &str) -> crate::Result<(String, String)> {
+    let pid = plugin_id.trim();
+    let fcode = feature_code.trim();
+    if pid.is_empty() || fcode.is_empty() {
+        return Err(PluginError::InvalidInput(
+            "plugin_id and feature_code must not be empty".to_string(),
+        ));
     }
-    Ok(())
+    Ok((pid.to_string(), fcode.to_string()))
+}
+
+fn validate_and_dedupe_item_refs(
+    items: Vec<LauncherItemRef>,
+) -> crate::Result<Vec<LauncherItemRef>> {
+    let mut seen: HashSet<(String, String)> = HashSet::with_capacity(items.len());
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let (plugin_id, feature_code) = validate_item_ref(&item.plugin_id, &item.feature_code)?;
+        if seen.insert((plugin_id.clone(), feature_code.clone())) {
+            out.push(LauncherItemRef {
+                plugin_id,
+                feature_code,
+            });
+        }
+    }
+    Ok(out)
 }
 
 fn dedupe_item_refs(items: Vec<LauncherItemRef>) -> Vec<LauncherItemRef> {
     let mut seen: HashSet<(String, String)> = HashSet::with_capacity(items.len());
     let mut out = Vec::with_capacity(items.len());
     for item in items {
-        if item.plugin_id.trim().is_empty() || item.feature_code.trim().is_empty() {
+        let Ok((plugin_id, feature_code)) = validate_item_ref(&item.plugin_id, &item.feature_code)
+        else {
             continue;
-        }
-        if seen.insert((item.plugin_id.clone(), item.feature_code.clone())) {
-            out.push(item);
+        };
+        if seen.insert((plugin_id.clone(), feature_code.clone())) {
+            out.push(LauncherItemRef {
+                plugin_id,
+                feature_code,
+            });
         }
     }
     out
@@ -2417,108 +1964,6 @@ fn map_core_err(err: aitools_core::AitoolsError) -> SyncOpError {
     SyncOpError::new(status, err.to_string())
 }
 
-fn build_enter_action(plugin: &LoadedPlugin, feature_code: &str, query: &str) -> Value {
-    let cmd_type = infer_action_type(plugin, feature_code, query);
-    json!({
-        "code": feature_code,
-        "type": cmd_type,
-        "payload": query,
-        "from": "main",
-    })
-}
-
-fn infer_action_type(plugin: &LoadedPlugin, feature_code: &str, query: &str) -> &'static str {
-    let features: Vec<Feature> = if let Some(ref v1) = plugin.v1 {
-        v1.features.clone()
-    } else if let Some(ref v2) = plugin.v2 {
-        v2.features.clone()
-    } else {
-        Vec::new()
-    };
-    if let Some(feat) = features.iter().find(|f| f.code == feature_code) {
-        let mut saw_over = false;
-        let mut saw_regex = false;
-        for cmd in &feat.cmds {
-            match cmd {
-                Cmd::Text(t) if t.eq_ignore_ascii_case(query.trim()) => return "text",
-                Cmd::Typed(typed) => match typed.type_ {
-                    aitools_core::CmdType::Over => saw_over = true,
-                    aitools_core::CmdType::Regex => saw_regex = true,
-                    aitools_core::CmdType::Files => return "files",
-                    aitools_core::CmdType::Img => return "img",
-                    aitools_core::CmdType::Window => return "window",
-                },
-                Cmd::Text(_) => {}
-            }
-        }
-        if saw_regex {
-            return "regex";
-        }
-        if saw_over {
-            return "over";
-        }
-    }
-    "text"
-}
-
-fn is_list_mode_feature(
-    info: &PreloadLoadInfo,
-    feature_code: &str,
-    explicit_kind: Option<&str>,
-) -> bool {
-    if explicit_kind == Some("list") {
-        return true;
-    }
-    info.export_features
-        .iter()
-        .any(|f| f.code == feature_code && f.mode.eq_ignore_ascii_case("list"))
-}
-
-fn extract_list_items_from_value(val: &Value) -> Vec<ListItem> {
-    let arr_opt = val
-        .as_array()
-        .or_else(|| val.get("items").and_then(Value::as_array));
-    let Some(arr) = arr_opt else {
-        return Vec::new();
-    };
-    arr.iter()
-        .filter_map(|item| {
-            serde_json::from_value::<ListItem>(item.clone())
-                .ok()
-                .or_else(|| {
-                    let title = item
-                        .get("title")
-                        .or_else(|| item.get("name"))
-                        .and_then(Value::as_str)?;
-                    Some(ListItem {
-                        title: title.to_string(),
-                        description: item
-                            .get("description")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_string(),
-                        icon: item
-                            .get("icon")
-                            .and_then(Value::as_str)
-                            .map(ToString::to_string),
-                        payload: item.get("payload").cloned().unwrap_or_else(|| item.clone()),
-                    })
-                })
-        })
-        .collect()
-}
-
-fn extract_headless_message(val: &Value) -> Option<String> {
-    if let Some(s) = val.as_str() {
-        return (!s.trim().is_empty()).then(|| s.to_string());
-    }
-    val.get("message")
-        .or_else(|| val.get("result"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .map(ToString::to_string)
-}
-
 fn extract_ai_prompt_and_system(payload: &Value) -> (Option<String>, String) {
     if let Some(prompt) = payload.get("prompt").and_then(Value::as_str) {
         let sys = payload
@@ -2550,16 +1995,14 @@ fn extract_ai_prompt_and_system(payload: &Value) -> (Option<String>, String) {
     (None, payload.to_string())
 }
 
-fn execute_wasm_plugin(
+pub(crate) fn execute_wasm_plugin(
     host: &WasmPluginHost,
     plugin_id: &str,
     feature_code: &str,
     query: &str,
     wasm_path: &Path,
-) -> std::result::Result<Value, String> {
-    let mut instance = host
-        .instantiate_module_file(plugin_id, wasm_path)
-        .map_err(|e| format!("failed to load Wasm module '{}': {e}", wasm_path.display()))?;
+) -> crate::Result<Value> {
+    let mut instance = host.instantiate_module_file(plugin_id, wasm_path)?;
     let fuel_before = instance.remaining_fuel().unwrap_or(0);
     let api_version = instance
         .call_i32_void("aitools_plugin_api_version")

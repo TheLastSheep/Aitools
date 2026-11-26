@@ -1,8 +1,34 @@
 //! `tauri-plugin-aitools` — Integrates core, native, AI, JS bridge, and Wasm host into Tauri v2 (`SPEC-000`, `SPEC-004`, `SPEC-006`, `SPEC-015`, `SPEC-016`).
 
+#[cfg(any(test, feature = "hidden-window-fixture"))]
+mod companion_native_text;
+#[cfg(any(test, feature = "hidden-window-fixture"))]
+mod companion_text_launch;
+#[cfg(feature = "hidden-window-fixture")]
+#[doc(hidden)]
+pub use companion_native_text::{NativeRoute, NativeSelection, NativeText};
+mod launcher_files;
+mod launcher_image;
+mod launcher_ipc;
+mod launcher_paste;
+#[cfg(test)]
+mod launcher_regressions;
+mod lazy_wasm_host;
+mod legacy_file_dialog;
+mod list_mode;
+mod main_push;
+mod main_push_page;
+mod plugin_launch;
+mod plugin_window;
 pub mod protocols;
 pub mod session;
 mod session_ops;
+mod sync_dialog_dispatch;
+
+#[cfg(feature = "hidden-window-fixture")]
+pub use plugin_window::hide_plugin_windows_for_fixture;
+use plugin_window::open_plugin_window;
+pub use plugin_window::{build_plugin_window, build_plugin_window_with_props};
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -23,28 +49,24 @@ use aitools_core::{
     PluginDataWriteResult, StorageEngine,
 };
 use aitools_js_bridge::{
-    build_initialization_script_with_preload_props, invoke_preload_list_feature, CallbackTable,
-    ExportedWindowProp, JsBridgeHost, ListPushEvent, ListPushSink,
+    invoke_preload_list_feature, CallbackTable, JsBridgeHost, ListPushEvent, ListPushSink,
 };
 use aitools_native::context::{ClipboardProvider, SystemClipboard};
 use aitools_telemetry::{LogRecord, TelemetryHandle};
-use aitools_wasm_host::WasmPluginHost;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use tauri::http::{header::CONTENT_TYPE, Response};
 use tauri::ipc::Channel;
 use tauri::plugin::{Builder as PluginBuilder, TauriPlugin};
-use tauri::{
-    AppHandle, Emitter, Manager, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
-};
-use tauri_plugin_dialog::DialogExt;
+use tauri::{AppHandle, Emitter, Manager, Runtime};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 use thiserror::Error;
 
+#[cfg(test)]
+use crate::protocols::handle_sync_request_with_session;
 use crate::protocols::{
-    handle_plugin_asset_request, handle_sync_request_with_session, FaultInjectionConfig,
-    PluginMountRegistry, ProtocolReply,
+    handle_plugin_asset_request, FaultInjectionConfig, PluginMountRegistry, ProtocolReply,
 };
 pub use crate::session::{
     DshPreloadSummary, HomeSectionsResponse, HostWindowController, KeychainApiKeyProvider,
@@ -61,6 +83,10 @@ pub enum PluginError {
     #[error("core error: {0}")]
     Core(#[from] aitools_core::AitoolsError),
 
+    /// Native OS integration or catalog failure.
+    #[error("native error: {0}")]
+    Native(#[from] aitools_native::NativeError),
+
     /// Sandboxed Wasmtime host initialization or execution failure.
     #[error("wasm host error: {0}")]
     Wasm(#[from] aitools_wasm_host::WasmHostError),
@@ -68,6 +94,14 @@ pub enum PluginError {
     /// Filesystem or I/O failure.
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+
+    /// JSON serialization or deserialization failure.
+    #[error("serialization error: {0}")]
+    Json(#[from] serde_json::Error),
+
+    /// HTTP client construction or transport failure.
+    #[error("http error: {0}")]
+    Http(#[from] reqwest::Error),
 
     /// Underlying Tauri runtime or window creation failure.
     #[error("tauri error: {0}")]
@@ -81,6 +115,30 @@ pub enum PluginError {
         /// Reason the URL was rejected.
         reason: String,
     },
+
+    /// Invalid input or empty identifier rejected before mutating state.
+    #[error("invalid argument: {0}")]
+    InvalidInput(String),
+
+    /// Requested plugin, app, or session could not be found.
+    #[error("not found: {0}")]
+    NotFound(String),
+
+    /// Internal synchronization lock was poisoned.
+    #[error("state lock poisoned: {0}")]
+    LockPoisoned(&'static str),
+
+    /// Preload session or Wasm plugin execution failure.
+    #[error("runtime execution error: {0}")]
+    Execution(String),
+
+    /// Host window, notification, opener, or dialog backend failure.
+    #[error("host window error: {0}")]
+    HostWindow(String),
+
+    /// LMDB persistence conflict or write error returned by storage engine.
+    #[error("storage persistence error: {0}")]
+    Persistence(String),
 }
 
 /// Convenience result alias for `tauri-plugin-aitools` operations.
@@ -100,8 +158,6 @@ pub struct AitoolsState {
     pub callback_table: CallbackTable,
     /// QuickJS-backed host for legacy Tier 1 preload plugins.
     pub js_bridge: Mutex<JsBridgeHost>,
-    /// Sandboxed Wasmtime host for Tier 3 plugins.
-    pub wasm_host: Arc<WasmPluginHost>,
     /// Registry of built-in and plugin-provided agent tools.
     pub tool_registry: RwLock<ToolRegistry>,
     /// Centralized multi-provider AI model & quota broker.
@@ -144,7 +200,7 @@ impl AitoolsState {
     /// # Errors
     ///
     /// Returns [`PluginError::Core`] if opening the LMDB environment or building the search index
-    /// fails, or [`PluginError::Wasm`] if initializing the Wasmtime host fails.
+    /// fails. Wasmtime is initialized separately on the first Tier 3 launch.
     pub fn open(
         db_dir: impl AsRef<Path>,
         telemetry: Option<Arc<TelemetryHandle>>,
@@ -162,7 +218,6 @@ impl AitoolsState {
             db_path.join("icon-cache")
         };
         mounts.set_icon_cache_dir(default_icon_cache);
-        let wasm_host = Arc::new(WasmPluginHost::with_defaults()?);
         let mut default_broker = ModelBroker::new();
         default_broker.register_profile(ModelProfile {
             kind: ModelProfileKind::Fast,
@@ -198,19 +253,17 @@ impl AitoolsState {
 
         let http_client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(60))
-            .build()
-            .unwrap_or_default();
+            .build()?;
 
-        let sessions = PluginSessionManager::new(SessionDependencies {
+        let sessions = PluginSessionManager::try_new(SessionDependencies {
             storage: Arc::clone(&storage),
             telemetry: telemetry.clone(),
             mounts: mounts.clone(),
             search_index: Arc::clone(&search_index),
-            wasm_host: Arc::clone(&wasm_host),
             model_broker: Arc::clone(&model_broker),
             faults: Arc::clone(&faults),
             initial_features,
-        });
+        })?;
 
         Ok(Self {
             storage,
@@ -219,7 +272,6 @@ impl AitoolsState {
             search_index,
             callback_table: CallbackTable::new(),
             js_bridge: Mutex::new(JsBridgeHost::new()),
-            wasm_host,
             tool_registry: RwLock::new(registry),
             model_broker,
             policy_guard: Arc::new(PolicyGuard::new()),
@@ -253,99 +305,13 @@ impl AitoolsState {
     }
 }
 
-fn parse_plugin_url(plugin_id: &str, entry_path: &str) -> Result<Url> {
-    if plugin_id.is_empty()
-        || !plugin_id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-    {
-        return Err(PluginError::InvalidPluginUrl {
-            url: format!("aitools-plugin://{plugin_id}"),
-            reason: "plugin id must be non-empty ASCII alphanumeric, '-', '_', or '.'".to_string(),
-        });
-    }
-    let raw_url = format!(
-        "aitools-plugin://{plugin_id}/{}",
-        entry_path.trim_start_matches('/')
-    );
-    raw_url
-        .parse()
-        .map_err(|err| PluginError::InvalidPluginUrl {
-            url: raw_url,
-            reason: format!("{err}"),
-        })
-}
-
-/// Builds a sandboxed child plugin window with deterministic pre-navigation script injection (`INV-SEC-02`).
-///
-/// # Errors
-///
-/// Returns [`PluginError::InvalidPluginUrl`] if `plugin_id` or `entry_path` does not form a valid
-/// `aitools-plugin://` URL, or [`PluginError::Tauri`] if creating the webview window fails.
-pub fn build_plugin_window<R: Runtime>(
-    app: &AppHandle<R>,
-    plugin_id: &str,
-    entry_path: &str,
-    title: &str,
-    width: f64,
-    height: f64,
-) -> Result<WebviewWindow<R>> {
-    build_plugin_window_with_props(app, plugin_id, entry_path, title, width, height, &[])
-}
-
-/// Builds (or returns) a sandboxed child plugin window injecting both triple-global shim and
-/// preload `window.<prop>` RPC stubs (`INV-SEC-02`, `SPEC-015-R4`).
-///
-/// # Errors
-///
-/// Returns [`PluginError::InvalidPluginUrl`] if `plugin_id` or `entry_path` fails validation,
-/// or [`PluginError::Tauri`] if building the window fails.
-pub fn build_plugin_window_with_props<R: Runtime>(
-    app: &AppHandle<R>,
-    plugin_id: &str,
-    entry_path: &str,
-    title: &str,
-    width: f64,
-    height: f64,
-    exported_props: &[ExportedWindowProp],
-) -> Result<WebviewWindow<R>> {
-    let label = format!("plugin-{plugin_id}");
-    if let Some(existing) = app.get_webview_window(&label) {
-        let _ = existing.show();
-        let _ = existing.set_focus();
-        return Ok(existing);
-    }
-
-    let url = if entry_path.starts_with("http://") || entry_path.starts_with("https://") {
-        let parsed: Url = entry_path
-            .parse()
-            .map_err(|err| PluginError::InvalidPluginUrl {
-                url: entry_path.to_string(),
-                reason: format!("{err}"),
-            })?;
-        WebviewUrl::External(parsed)
-    } else {
-        WebviewUrl::CustomProtocol(parse_plugin_url(plugin_id, entry_path)?)
-    };
-    let init_script = build_initialization_script_with_preload_props(plugin_id, exported_props);
-
-    Ok(WebviewWindowBuilder::new(app, label, url)
-        .title(title)
-        .inner_size(width, height)
-        .initialization_script(&init_script)
-        .build()?)
-}
-
 struct TauriHostController<R: Runtime> {
     app: AppHandle<R>,
 }
 
 impl<R: Runtime> HostWindowController for TauriHostController<R> {
-    fn open_plugin_window(
-        &self,
-        spec: PluginWindowSpec<'_>,
-    ) -> std::result::Result<String, String> {
-        let win = build_plugin_window_with_props(
+    fn open_plugin_window(&self, spec: PluginWindowSpec<'_>) -> Result<String> {
+        let win = open_plugin_window(
             &self.app,
             spec.plugin_id,
             spec.entry_path,
@@ -353,45 +319,36 @@ impl<R: Runtime> HostWindowController for TauriHostController<R> {
             spec.width,
             spec.height,
             spec.exported_props,
-        )
-        .map_err(|e| e.to_string())?;
-        let label = win.label().to_string();
-        let _ = win.show();
-        let _ = win.set_focus();
-        if let Some(action) = spec.init_action {
-            let js = format!(
-                "if (typeof globalThis.__aitools_dispatch_lifecycle__ === 'function') {{ globalThis.__aitools_dispatch_lifecycle__('pluginEnter', {}); }}",
-                serde_json::to_string(&action).unwrap_or_else(|_| "{}".to_string())
-            );
-            let _ = win.eval(&js);
-        }
-        Ok(label)
+            spec.init_action,
+        )?;
+        plugin_window::present_plugin_window(&self.app, &win);
+        Ok(win.label().to_string())
     }
 
-    fn close_plugin_window(&self, plugin_id: &str) -> std::result::Result<(), String> {
+    fn close_plugin_window(&self, plugin_id: &str) -> Result<()> {
         let label = format!("plugin-{plugin_id}");
         if let Some(win) = self.app.get_webview_window(&label) {
-            win.close().map_err(|e| e.to_string())?;
+            win.close()?;
         }
         Ok(())
     }
 
-    fn hide_main_window(&self) -> std::result::Result<(), String> {
+    fn hide_main_window(&self) -> Result<()> {
         if let Some(win) = self.app.get_webview_window("main") {
-            win.hide().map_err(|e| e.to_string())?;
+            win.hide()?;
         }
         Ok(())
     }
 
-    fn show_main_window(&self) -> std::result::Result<(), String> {
+    fn show_main_window(&self) -> Result<()> {
         if let Some(win) = self.app.get_webview_window("main") {
-            win.show().map_err(|e| e.to_string())?;
-            win.set_focus().map_err(|e| e.to_string())?;
+            win.show()?;
+            win.set_focus()?;
         }
         Ok(())
     }
 
-    fn set_expand_height(&self, height: f64) -> std::result::Result<(), String> {
+    fn set_expand_height(&self, height: f64) -> Result<()> {
         if let Some(win) = self.app.get_webview_window("main") {
             let clamped_h = if height.is_finite() {
                 height.clamp(58.0, 594.0)
@@ -413,6 +370,30 @@ impl<R: Runtime> HostWindowController for TauriHostController<R> {
         let _ = self.app.emit(event, payload);
     }
 
+    fn has_plugin_window(&self, plugin_id: &str) -> bool {
+        self.app
+            .get_webview_window(&format!("plugin-{plugin_id}"))
+            .is_some()
+    }
+
+    fn open_hidden_plugin_window(&self, spec: PluginWindowSpec<'_>) -> Result<()> {
+        plugin_window::open_hidden_plugin_window(
+            &self.app,
+            spec.plugin_id,
+            spec.entry_path,
+            spec.title,
+            spec.width,
+            spec.height,
+            spec.exported_props,
+        )
+    }
+
+    fn eval_plugin_script(&self, plugin_id: &str, script: &str) -> bool {
+        self.app
+            .get_webview_window(&format!("plugin-{plugin_id}"))
+            .is_some_and(|win| win.eval(script).is_ok())
+    }
+
     fn eval_plugin_lifecycle(&self, plugin_id: &str, event: &str, arg1: Value, arg2: Value) {
         let label = format!("plugin-{plugin_id}");
         if let Some(win) = self.app.get_webview_window(&label) {
@@ -431,35 +412,35 @@ impl<R: Runtime> HostWindowController for TauriHostController<R> {
         title: &str,
         body: &str,
         _click_feature_code: Option<&str>,
-    ) -> std::result::Result<(), String> {
+    ) -> Result<()> {
         self.app
             .notification()
             .builder()
             .title(title)
             .body(body)
             .show()
-            .map_err(|e| e.to_string())
+            .map_err(|e| PluginError::HostWindow(e.to_string()))
     }
 
-    fn open_external(&self, url: &str) -> std::result::Result<(), String> {
+    fn open_external(&self, url: &str) -> Result<()> {
         self.app
             .opener()
             .open_url(url, None::<&str>)
-            .map_err(|e| e.to_string())
+            .map_err(|e| PluginError::HostWindow(e.to_string()))
     }
 
-    fn open_path(&self, path: &str) -> std::result::Result<(), String> {
+    fn open_path(&self, path: &str) -> Result<()> {
         self.app
             .opener()
             .open_path(path, None::<&str>)
-            .map_err(|e| e.to_string())
+            .map_err(|e| PluginError::HostWindow(e.to_string()))
     }
 
-    fn show_item_in_folder(&self, path: &str) -> std::result::Result<(), String> {
+    fn show_item_in_folder(&self, path: &str) -> Result<()> {
         self.app
             .opener()
             .reveal_item_in_dir(path)
-            .map_err(|e| e.to_string())
+            .map_err(|e| PluginError::HostWindow(e.to_string()))
     }
 
     fn beep(&self) {
@@ -471,39 +452,12 @@ impl<R: Runtime> HostWindowController for TauriHostController<R> {
         }
     }
 
-    fn show_open_dialog(
-        &self,
-        options: &Value,
-    ) -> std::result::Result<Option<Vec<String>>, String> {
-        let mut builder = self.app.dialog().file();
-        if let Some(title) = options.get("title").and_then(Value::as_str) {
-            builder = builder.set_title(title);
-        }
-        if let Some(dir) = options.get("defaultPath").and_then(Value::as_str) {
-            builder = builder.set_directory(dir);
-        }
-        let multi = options
-            .get("properties")
-            .and_then(Value::as_array)
-            .is_some_and(|arr| arr.iter().any(|v| v.as_str() == Some("multiSelections")));
-        if multi {
-            Ok(builder
-                .blocking_pick_files()
-                .map(|list| list.into_iter().map(|p| p.to_string()).collect()))
-        } else {
-            Ok(builder.blocking_pick_file().map(|p| vec![p.to_string()]))
-        }
+    fn show_open_dialog(&self, options: &Value) -> Result<Option<Vec<String>>> {
+        Ok(legacy_file_dialog::open(&self.app, options))
     }
 
-    fn show_save_dialog(&self, options: &Value) -> std::result::Result<Option<String>, String> {
-        let mut builder = self.app.dialog().file();
-        if let Some(title) = options.get("title").and_then(Value::as_str) {
-            builder = builder.set_title(title);
-        }
-        if let Some(dir) = options.get("defaultPath").and_then(Value::as_str) {
-            builder = builder.set_directory(dir);
-        }
-        Ok(builder.blocking_save_file().map(|p| p.to_string()))
+    fn show_save_dialog(&self, options: &Value) -> Result<Option<String>> {
+        Ok(legacy_file_dialog::save(&self.app, options))
     }
 }
 
@@ -541,10 +495,27 @@ fn search_features<R: Runtime>(
     query: String,
     tab_pressed: bool,
     submitted: bool,
+    file_paths: Option<Vec<String>>,
+    image_selected: Option<bool>,
     webview: tauri::Webview<R>,
     state: tauri::State<'_, AitoolsState>,
 ) -> std::result::Result<LauncherDecision, String> {
     ensure_host_webview(webview.label())?;
+    if image_selected.unwrap_or(false) {
+        if file_paths.is_some() {
+            return Err("Only one media selection is allowed".into());
+        }
+        return state
+            .sessions
+            .search_launcher_image()
+            .map_err(|err| err.to_string());
+    }
+    if let Some(paths) = file_paths {
+        return state
+            .sessions
+            .search_launcher_files(&paths)
+            .map_err(|err| err.to_string());
+    }
     let index = state
         .search_index
         .read()
@@ -580,7 +551,10 @@ fn launcher_home_sections<R: Runtime>(
     state: tauri::State<'_, AitoolsState>,
 ) -> std::result::Result<HomeSectionsResponse, String> {
     ensure_host_webview(webview.label())?;
-    state.sessions.launcher_home_sections(limit)
+    state
+        .sessions
+        .launcher_home_sections(limit)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -590,47 +564,28 @@ fn launcher_mutate_state<R: Runtime>(
     state: tauri::State<'_, AitoolsState>,
 ) -> std::result::Result<HomeSectionsResponse, String> {
     ensure_host_webview(webview.label())?;
-    state.sessions.launcher_mutate_state(mutation)
+    state
+        .sessions
+        .launcher_mutate_state(mutation)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn reveal_in_finder<R: Runtime>(
+async fn reveal_in_finder<R: Runtime>(
     plugin_id: String,
     feature_code: String,
     webview: tauri::Webview<R>,
     state: tauri::State<'_, AitoolsState>,
 ) -> std::result::Result<bool, String> {
     ensure_host_webview(webview.label())?;
-    state.sessions.reveal_in_finder(&plugin_id, &feature_code)
-}
-
-#[tauri::command]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Tauri IPC command parameters map directly to flat JSON invoke keys"
-)]
-fn launch_item<R: Runtime>(
-    feature_code: String,
-    plugin_id: String,
-    query: String,
-    kind: Option<String>,
-    trace_id: Option<String>,
-    on_list_event: Channel<ListPushEvent>,
-    webview: tauri::Webview<R>,
-    state: tauri::State<'_, AitoolsState>,
-) -> std::result::Result<LaunchResult, String> {
-    ensure_host_webview(webview.label())?;
-    let sink: Arc<dyn ListPushSink> = Arc::new(ChannelListSink {
-        channel: on_list_event,
-    });
-    state.sessions.launch_item(
-        &feature_code,
-        &plugin_id,
-        &query,
-        kind.as_deref(),
-        trace_id.as_deref(),
-        Some(sink),
-    )
+    let sessions = Arc::clone(&state.sessions);
+    tauri::async_runtime::spawn_blocking(move || {
+        sessions
+            .reveal_in_finder(&plugin_id, &feature_code)
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("reveal task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -656,6 +611,7 @@ fn search_list_mode<R: Runtime>(
     state
         .sessions
         .search_list_mode(&session_id, &plugin_id, &feature_code, &query, Some(sink))
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -678,6 +634,7 @@ fn select_list_item<R: Runtime>(
     state
         .sessions
         .select_list_item(&session_id, &plugin_id, &feature_code, item, index)
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1259,14 +1216,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
                 responder.respond(to_http_response(reply));
             });
         })
-        .register_asynchronous_uri_scheme_protocol("aitools-sync", |ctx, request, responder| {
-            let label = ctx.webview_label().to_string();
-            let uri = request.uri().to_string();
-            let body = request.body().clone();
-            let state = ctx.app_handle().state::<AitoolsState>();
-            let reply = handle_sync_request_with_session(&label, &uri, &body, &state.sessions);
-            responder.respond(to_http_response(reply));
-        })
+        .register_asynchronous_uri_scheme_protocol("aitools-sync", sync_dialog_dispatch::handle)
         .invoke_handler(tauri::generate_handler![
             search_features,
             featured_home_items,
@@ -1274,7 +1224,12 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             launcher_mutate_state,
             reveal_in_finder,
             zero_query_suggestions,
-            launch_item,
+            launcher_ipc::launch_item,
+            launcher_ipc::dismiss_list_session,
+            main_push::query_main_push,
+            main_push::select_main_push,
+            launcher_paste::read_launcher_copied_files,
+            launcher_paste::read_launcher_native_paste,
             search_list_mode,
             select_list_item,
             sync_ztools_dir,
@@ -1300,7 +1255,10 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plugin_window::parse_plugin_url;
     use crate::protocols::handle_sync_request;
+    use aitools_ai::launcher::LauncherHit;
+    use aitools_js_bridge::build_initialization_script_with_preload_props;
     use base64::Engine as _;
     use tempfile::TempDir;
 
@@ -2498,5 +2456,98 @@ mod tests {
             assert!(default_toml.contains(&format!("allow-{cmd}")));
             assert!(!guest_toml.contains(cmd));
         }
+    }
+
+    #[test]
+    fn spec_016_r2_over_pin_beats_higher_over_score_and_direct_matches_stay_first() {
+        let dir = TempDir::new().unwrap();
+        let state = AitoolsState::open(dir.path(), None, &[]).unwrap();
+
+        state
+            .sessions
+            .launcher_mutate_state(LauncherStateMutation::PinRecommendation {
+                plugin_id: "over-pinned-low".to_string(),
+                feature_code: "act".to_string(),
+            })
+            .unwrap();
+
+        let mut hits = vec![
+            LauncherHit::new("act", "over-unpinned-high", "Unpinned High", 75, "over"),
+            LauncherHit::new("act", "over-pinned-low", "Pinned Low", 45, "over"),
+            LauncherHit::new("calc", "builtin-calc", "Calculator", 90, "exact"),
+        ];
+
+        state.sessions.enrich_and_rank_search_hits(&mut hits);
+        let order: Vec<&str> = hits.iter().map(|h| h.plugin_id.as_str()).collect();
+        assert_eq!(
+            order,
+            vec!["builtin-calc", "over-pinned-low", "over-unpinned-high"]
+        );
+    }
+
+    #[test]
+    fn spec_016_r2_launcher_mutations_trim_whitespace_and_reject_empty_refs() {
+        let dir = TempDir::new().unwrap();
+        let state = AitoolsState::open(dir.path(), None, &[]).unwrap();
+
+        let bad_cases = [
+            LauncherStateMutation::Pin {
+                plugin_id: "   ".to_string(),
+                feature_code: "ok".to_string(),
+            },
+            LauncherStateMutation::Unpin {
+                plugin_id: "ok".to_string(),
+                feature_code: "\t".to_string(),
+            },
+            LauncherStateMutation::ReorderPinned {
+                items: vec![
+                    LauncherItemRef::new("valid-plugin", "valid-code"),
+                    LauncherItemRef::new("", "missing-plugin"),
+                ],
+            },
+            LauncherStateMutation::RemoveRecent {
+                plugin_id: "ok".to_string(),
+                feature_code: " ".to_string(),
+            },
+            LauncherStateMutation::PinRecommendation {
+                plugin_id: " ".to_string(),
+                feature_code: "ok".to_string(),
+            },
+        ];
+        for mutation in bad_cases {
+            let err = state
+                .sessions
+                .launcher_mutate_state(mutation)
+                .expect_err("whitespace-only identifier must fail validation");
+            assert!(
+                matches!(err, PluginError::InvalidInput(_)),
+                "expected PluginError::InvalidInput, got {err:?}"
+            );
+        }
+
+        // Padded Pin + unpadded Unpin normalize consistently to the same item key.
+        let after_pin = state
+            .sessions
+            .launcher_mutate_state(LauncherStateMutation::Pin {
+                plugin_id: " builtin ".to_string(),
+                feature_code: " macro:hello ".to_string(),
+            })
+            .unwrap();
+        assert!(after_pin
+            .pinned
+            .iter()
+            .any(|h| h.plugin_id == "builtin" && h.feature_code == "macro:hello"));
+
+        let after_unpin = state
+            .sessions
+            .launcher_mutate_state(LauncherStateMutation::Unpin {
+                plugin_id: "builtin".to_string(),
+                feature_code: "macro:hello".to_string(),
+            })
+            .unwrap();
+        assert!(!after_unpin
+            .pinned
+            .iter()
+            .any(|h| h.plugin_id == "builtin" && h.feature_code == "macro:hello"));
     }
 }

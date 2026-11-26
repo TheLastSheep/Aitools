@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-query-main-push"
+description = "Enables the query_main_push command without any pre-configured scope."
+commands.allow = ["query_main_push"]
+
+[[permission]]
+identifier = "deny-query-main-push"
+description = "Denies the query_main_push command without any pre-configured scope."
+commands.deny = ["query_main_push"]

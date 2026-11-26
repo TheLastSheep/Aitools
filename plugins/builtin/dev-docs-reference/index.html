@@ -1,47 +1,49 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Developer Quick Reference</title>
+    <title data-en="Developer Quick Reference">开发速查</title>
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
     <main id="app" class="plugin-shell">
       <header class="plugin-header">
         <div>
-          <h1>Developer Quick Reference</h1>
-          <p class="subtitle">Offline cheat sheets &amp; custom snippet bookmarks</p>
+          <h1 data-en="Developer Quick Reference">开发速查</h1>
+          <p class="subtitle" data-en="Offline cheat sheets &amp; custom snippet bookmarks">离线速查表和自定义代码收藏</p>
         </div>
-        <div class="tab-group" role="tablist" aria-label="Reference category">
-          <button type="button" class="tab active" data-cat="all" role="tab" aria-selected="true">All</button>
+        <div class="tab-group" role="tablist" aria-label="参考分类" data-en-aria-label="Reference category">
+          <button type="button" class="tab active" data-cat="all" role="tab" aria-selected="true" data-en="All">全部</button>
           <button type="button" class="tab" data-cat="rust" role="tab" aria-selected="false">Rust</button>
           <button type="button" class="tab" data-cat="tauri" role="tab" aria-selected="false">Tauri v2</button>
           <button type="button" class="tab" data-cat="http" role="tab" aria-selected="false">HTTP</button>
           <button type="button" class="tab" data-cat="regex" role="tab" aria-selected="false">RegExp</button>
-          <button type="button" class="tab" data-cat="bookmarks" role="tab" aria-selected="false">Bookmarks</button>
+          <button type="button" class="tab" data-cat="bookmarks" role="tab" aria-selected="false" data-en="Bookmarks">收藏</button>
         </div>
+        <button type="button" class="btn btn-ghost" data-language-toggle lang="en">English</button>
       </header>
 
       <input
         id="search"
         class="input"
         type="search"
-        aria-label="Filter reference topics"
-        placeholder="Search Rust, Tauri, HTTP status codes, RegExp, or bookmarks..."
+        aria-label="筛选参考主题" data-en-aria-label="Filter reference topics"
+        placeholder="搜索 Rust、Tauri、HTTP 状态码、正则或收藏…" data-en-placeholder="Search Rust, Tauri, HTTP status codes, RegExp, or bookmarks..."
       />
 
       <form id="bookmark-form" class="bookmark-form">
-        <input id="bm-title" class="input" type="text" placeholder="Bookmark title" required />
-        <input id="bm-snippet" class="input mono" type="text" placeholder="Command or snippet" required />
-        <button class="btn btn-primary" type="submit">Save Bookmark</button>
+        <input id="bm-title" class="input" type="text" placeholder="收藏标题" data-en-placeholder="Bookmark title" required />
+        <input id="bm-snippet" class="input mono" type="text" placeholder="命令或代码片段" data-en-placeholder="Command or snippet" required />
+        <button class="btn btn-primary" type="submit" data-en="Save Bookmark">保存收藏</button>
       </form>
 
       <div id="status" class="status hidden" role="status" aria-live="polite"></div>
 
-      <section id="cards" class="card-grid" aria-label="Reference cards"></section>
-      <div id="empty" class="empty-state hidden">No reference entries matched your filter.</div>
+      <section id="cards" class="card-grid" aria-label="参考卡片" data-en-aria-label="Reference cards"></section>
+      <div id="empty" class="empty-state hidden" data-en="No reference entries matched your filter.">没有匹配的参考条目。</div>
     </main>
+    <script src="./plugin-language.js"></script>
     <script type="module" src="./main.js"></script>
   </body>
 </html>

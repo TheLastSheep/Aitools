@@ -46,7 +46,7 @@ pub struct ProtocolReply {
 }
 
 impl ProtocolReply {
-    fn json(status: u16, value: &Value) -> Self {
+    pub(crate) fn json(status: u16, value: &Value) -> Self {
         Self {
             status,
             content_type: "application/json; charset=utf-8",
@@ -131,7 +131,13 @@ impl PluginMountRegistry {
         if !raw.is_file() {
             return None;
         }
-        let canonical = std::fs::canonicalize(raw).unwrap_or_else(|_| raw.to_path_buf());
+        let canonical = match std::fs::canonicalize(raw) {
+            Ok(path) => path,
+            Err(err) => {
+                tracing::warn!("failed to canonicalize icon '{}': {err}", raw.display());
+                return None;
+            }
+        };
         let icon_id = icon_id_for_path(&canonical);
         if self
             .icons
@@ -326,6 +332,11 @@ pub fn handle_sync_request_with_session(
         }
     };
 
+    // `validate_sync_caller` above pins these to the plugin's own page (`SPEC-015-R8a`).
+    if let Some(value) = sessions.handle_page_main_push_op(&plugin_id, &op, &payload) {
+        return ProtocolReply::json(200, &value);
+    }
+
     match sessions.exec_sync_op(&plugin_id, &op, payload, true) {
         Ok(value) => ProtocolReply::json(200, &value),
         Err(err) => {
@@ -474,7 +485,10 @@ fn map_storage_error(err: AitoolsError) -> ProtocolReply {
     ProtocolReply::json(status, &json!({ "error": err.to_string() }))
 }
 
-fn parse_scheme_authority_and_path(raw_uri: &str, scheme: &str) -> Option<(String, String)> {
+pub(crate) fn parse_scheme_authority_and_path(
+    raw_uri: &str,
+    scheme: &str,
+) -> Option<(String, String)> {
     let prefix = format!("{scheme}://");
     let rest = raw_uri.strip_prefix(&prefix)?;
     let rest = rest.split(['?', '#']).next().unwrap_or(rest);

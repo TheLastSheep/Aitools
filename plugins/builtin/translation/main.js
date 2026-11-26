@@ -1,3 +1,5 @@
+const { text: t } = window.pluginLanguage;
+
 const invoke = window.__TAURI_INTERNALS__?.invoke;
 
 const sourceEl = document.getElementById("source");
@@ -23,20 +25,20 @@ function showStatus(msg, kind = "info") {
 }
 
 function updateCharCount() {
-  charCountEl.textContent = `${sourceEl.value.length} chars`;
+  charCountEl.textContent = t(`${sourceEl.value.length} 个字符`, `${sourceEl.value.length} chars`);
 }
 
 async function runTranslate() {
   const text = sourceEl.value.trim();
   if (!text) {
-    showStatus("Enter or paste text to translate.", "error");
+    showStatus(t("请输入或粘贴要翻译的文本。", "Enter or paste text to translate."), "error");
     return;
   }
   const targetLang = targetLangEl.value;
   const profile = profileEl.value;
 
   translateBtn.disabled = true;
-  translateBtn.textContent = "Translating...";
+  translateBtn.textContent = t("正在翻译…", "Translating...");
   showStatus("");
 
   try {
@@ -62,10 +64,10 @@ async function runTranslate() {
     hasOutput = true;
     copyBtn.disabled = false;
   } catch (err) {
-    showStatus(`Translation failed: ${err}`, "error");
+    showStatus(t(`翻译失败：${err}`, `Translation failed: ${err}`), "error");
   } finally {
     translateBtn.disabled = false;
-    translateBtn.textContent = "Translate";
+    translateBtn.textContent = t("翻译", "Translate");
   }
 }
 
@@ -73,7 +75,7 @@ sourceEl.addEventListener("input", updateCharCount);
 translateBtn.addEventListener("click", () => void runTranslate());
 clearBtn.addEventListener("click", () => {
   sourceEl.value = "";
-  resultEl.textContent = "Translation will appear here.";
+  resultEl.textContent = t("译文将在此显示。", "Translation will appear here.");
   hasOutput = false;
   copyBtn.disabled = true;
   showStatus("");
@@ -85,9 +87,9 @@ copyBtn.addEventListener("click", async () => {
   if (!hasOutput) return;
   try {
     await navigator.clipboard.writeText(resultEl.textContent || "");
-    showStatus("Translation copied to clipboard.", "success");
+    showStatus(t("已将译文复制到剪贴板。", "Translation copied to clipboard."), "success");
   } catch {
-    showStatus("Clipboard copy unavailable in this context.", "error");
+    showStatus(t("此处无法写入剪贴板。", "Clipboard copy unavailable in this context."), "error");
   }
 });
 
@@ -100,4 +102,11 @@ globalThis.addEventListener("aitools:context-enter", (e) => {
   }
 });
 
-updateCharCount();
+function renderLanguage() {
+  updateCharCount();
+  translateBtn.textContent = translateBtn.disabled ? t("正在翻译…", "Translating...") : t("翻译", "Translate");
+  if (copyBtn.disabled) resultEl.textContent = t("译文将在此显示。", "Translation will appear here.");
+}
+
+window.pluginLanguage.onChange(renderLanguage);
+renderLanguage();

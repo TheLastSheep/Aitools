@@ -4,6 +4,8 @@
   "version": "2.0.0",
   "description": "Search, copy, pin, and AI-summarize clipboard history persisted in isolated LMDB.",
   "runtime": "native-ui",
+  "targets": ["desktop", "mobile"],
+  "mobile_entry": "app.tbox.clipboard-history",
   "main": "index.html",
   "permissions": ["clipboard.read", "clipboard.write", "db.read", "db.write", "ai.fast"],
   "features": [

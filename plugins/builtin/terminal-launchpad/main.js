@@ -1,3 +1,5 @@
+const { text: t } = window.pluginLanguage;
+
 const invoke = window.__TAURI_INTERNALS__?.invoke;
 const LOCAL_KEY = "aitools:preview:terminal-launchpad";
 
@@ -88,7 +90,7 @@ function render() {
       it.command.toLowerCase().includes(q),
   );
 
-  countBadgeEl.textContent = `${items.length} shortcut${items.length === 1 ? "" : "s"}`;
+  countBadgeEl.textContent = t(`${items.length} 条快捷命令`, `${items.length} shortcut${items.length === 1 ? "" : "s"}`);
   listEl.innerHTML = "";
   emptyEl.classList.toggle("hidden", filtered.length > 0);
 
@@ -123,26 +125,26 @@ function render() {
     const copyBtn = document.createElement("button");
     copyBtn.type = "button";
     copyBtn.className = "btn btn-ghost";
-    copyBtn.textContent = "Copy Cmd";
+    copyBtn.textContent = t("复制命令", "Copy Cmd");
     copyBtn.addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText(fullCommand(item));
-        showStatus(`Copied "${item.name}" to clipboard.`, "success");
+        showStatus(t(`已将「${item.name}」复制到剪贴板。`, `Copied "${item.name}" to clipboard.`), "success");
       } catch {
-        showStatus("Clipboard copy unavailable in this context.", "error");
+        showStatus(t("此处无法写入剪贴板。", "Clipboard copy unavailable in this context."), "error");
       }
     });
 
     const delBtn = document.createElement("button");
     delBtn.type = "button";
     delBtn.className = "btn btn-ghost btn-danger";
-    delBtn.textContent = "Delete";
+    delBtn.textContent = t("删除", "Delete");
     delBtn.addEventListener("click", async () => {
       try {
         await dbRemove(item._id, item._rev);
         await refresh();
       } catch (err) {
-        showStatus(`Failed to delete shortcut: ${err}`, "error");
+        showStatus(t(`删除快捷命令失败：${err}`, `Failed to delete shortcut: ${err}`), "error");
       }
     });
 
@@ -153,14 +155,14 @@ function render() {
 }
 
 async function refresh() {
-  showStatus("Loading shortcuts...");
+  showStatus(t("正在加载快捷命令…", "Loading shortcuts..."));
   try {
     const raw = await dbAllDocs("cmd:");
     items = (raw || []).map(unwrapDoc);
     showStatus("");
     render();
   } catch (err) {
-    showStatus(`Failed to load shortcuts: ${err}`, "error");
+    showStatus(t(`加载快捷命令失败：${err}`, `Failed to load shortcuts: ${err}`), "error");
   }
 }
 
@@ -180,13 +182,15 @@ formEl.addEventListener("submit", async (e) => {
     nameInputEl.value = "";
     cwdInputEl.value = "";
     cmdInputEl.value = "";
-    showStatus(`Saved shortcut "${name}".`, "success");
+    showStatus(t(`已保存快捷命令「${name}」。`, `Saved shortcut "${name}".`), "success");
     await refresh();
   } catch (err) {
-    showStatus(`Failed to save shortcut: ${err}`, "error");
+    showStatus(t(`保存快捷命令失败：${err}`, `Failed to save shortcut: ${err}`), "error");
   }
 });
 
 filterEl.addEventListener("input", render);
 
 void refresh();
+
+window.pluginLanguage.onChange(render);

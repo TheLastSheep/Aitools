@@ -41,6 +41,7 @@ pub enum PromotionReason {
 
 /// Enriched launcher search match returned to the Svelte shell (`SPEC-007-R1`, `SPEC-017-R3`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct LauncherHit {
     /// Target feature identifier within the plugin or app catalog.
     pub feature_code: String,

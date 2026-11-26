@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-dismiss-list-session"
+description = "Enables the dismiss_list_session command without any pre-configured scope."
+commands.allow = ["dismiss_list_session"]
+
+[[permission]]
+identifier = "deny-dismiss-list-session"
+description = "Denies the dismiss_list_session command without any pre-configured scope."
+commands.deny = ["dismiss_list_session"]

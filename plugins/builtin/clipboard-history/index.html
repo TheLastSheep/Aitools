@@ -1,22 +1,23 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Clipboard History</title>
+    <title data-en="Clipboard History">剪贴板历史</title>
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
     <main id="app" class="plugin-shell">
       <header class="plugin-header">
         <div>
-          <h1>Clipboard History</h1>
-          <p class="subtitle">Search, copy, pin, and summarize snippets</p>
+          <h1 data-en="Clipboard History">剪贴板历史</h1>
+          <p class="subtitle" data-en="Search, copy, pin, and summarize snippets">搜索、复制、置顶和总结剪贴片段</p>
         </div>
-        <div class="tab-group" role="tablist" aria-label="Clip filter">
-          <button type="button" class="tab active" data-filter="all" role="tab" aria-selected="true">All</button>
-          <button type="button" class="tab" data-filter="pinned" role="tab" aria-selected="false">Pinned</button>
+        <div class="tab-group" role="tablist" aria-label="片段筛选" data-en-aria-label="Clip filter">
+          <button type="button" class="tab active" data-filter="all" role="tab" aria-selected="true" data-en="All">全部</button>
+          <button type="button" class="tab" data-filter="pinned" role="tab" aria-selected="false" data-en="Pinned">已置顶</button>
         </div>
+        <button type="button" class="btn btn-ghost" data-language-toggle lang="en">English</button>
       </header>
 
       <section class="toolbar">
@@ -24,10 +25,10 @@
           id="filter"
           class="input"
           type="search"
-          aria-label="Filter clipboard history"
-          placeholder="Search clipboard snippets..."
+          aria-label="筛选剪贴板历史" data-en-aria-label="Filter clipboard history"
+          placeholder="搜索剪贴片段…" data-en-placeholder="Search clipboard snippets..."
         />
-        <button id="summarize-btn" class="btn btn-secondary" type="button">Summarize</button>
+        <button id="summarize-btn" class="btn btn-secondary" type="button" data-en="Summarize">总结</button>
       </section>
 
       <form id="add-form" class="add-form">
@@ -35,18 +36,20 @@
           id="new-clip"
           class="input"
           type="text"
-          aria-label="Save a new snippet"
-          placeholder="Save a new snippet or note..."
+          aria-label="保存新片段" data-en-aria-label="Save a new snippet"
+          placeholder="保存新片段或笔记…" data-en-placeholder="Save a new snippet or note..."
         />
-        <button class="btn btn-primary" type="submit">Save</button>
+        <button class="btn btn-primary" type="submit" data-en="Save">保存</button>
       </form>
 
       <div id="status" class="status hidden" role="status" aria-live="polite"></div>
       <div id="summary-box" class="summary-box hidden" aria-live="polite"></div>
 
-      <ul id="clips" class="item-list" aria-label="Saved clips"></ul>
-      <div id="empty" class="empty-state hidden">No clipboard snippets found yet.</div>
+      <ul id="clips" class="item-list" aria-label="已保存的片段" data-en-aria-label="Saved clips"></ul>
+      <div id="empty" class="empty-state hidden" data-en="No clipboard snippets found yet.">暂无剪贴片段。</div>
     </main>
+    <script src="./plugin-language.js"></script>
     <script type="module" src="./main.js"></script>
+    <script type="module" src="./relay-sync.js"></script>
   </body>
 </html>

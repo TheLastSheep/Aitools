@@ -11,3 +11,6 @@ crate-type = ["cdylib"]
 [profile.release]
 opt-level = "s"
 lto = true
+
+[dependencies]
+aitools-toolkit = { path = "../../../crates/aitools-toolkit" }

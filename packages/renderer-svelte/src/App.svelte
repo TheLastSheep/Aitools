@@ -3,11 +3,15 @@
   import AToolsMark from "./components/AToolsMark.svelte";
   import DshPanel from "./components/DshPanel.svelte";
   import {
+    isTauriRuntime,
     setMainWindowHeight,
     type AiProfile,
     type LauncherHit,
     type PastedFileItem,
   } from "./lib/ipc";
+  import { createLauncherPaste } from "./lib/launcherPaste";
+  import { mainPushRows } from "./lib/mainPush";
+  import { listenNativeFileDrop } from "./lib/nativeFileDrop";
   import {
     buildAggregateNavigationGrid,
     buildListModeResults,
@@ -47,6 +51,7 @@
   }
 
   const store = createLauncherStore();
+  const paste = createLauncherPaste(store);
 
   let shellEl: HTMLElement | undefined = $state();
   let searchBarEl: HTMLElement | undefined = $state();
@@ -76,14 +81,14 @@
     Boolean(
       store.query.trim() ||
         store.pastedText ||
-        (store.pastedFiles && store.pastedFiles.length > 0),
+        (store.pastedFiles && store.pastedFiles.length > 0) || store.hasPastedImage,
     ),
   );
 
   const hasAnyChip = $derived(
     store.chips.length > 0 ||
       Boolean(store.pastedText) ||
-      Boolean(store.pastedFiles && store.pastedFiles.length > 0),
+      Boolean(store.pastedFiles && store.pastedFiles.length > 0) || store.hasPastedImage,
   );
 
   const currentPlaceholder = $derived.by(() => {
@@ -160,6 +165,7 @@
       searchResultsExpanded: store.searchResultsExpanded,
       bestMatchesExpanded: store.bestMatchesExpanded,
       recommendationsExpanded: store.recommendationsExpanded,
+      mainPushRows: mainPushRows(store.mainPushGroups),
     });
   });
 
@@ -326,12 +332,26 @@
 
   onMount(() => {
     let cleanupBridge: (() => void) | undefined;
+    let cleanupNativeDrop: (() => void) | undefined;
+    let disposed = false;
     void store.mountBridge().then((fn) => {
-      cleanupBridge = fn;
+      if (disposed) fn();
+      else cleanupBridge = fn;
     });
 
     if (!store.dshStandalone) {
       focusSearchInput();
+      void listenNativeFileDrop(
+        (over) => { isDraggingFilesOver = over && store.mode === "search"; },
+        (paths) => {
+          if (store.mode !== "search") return;
+          void store.setNativeFilePaths(paths);
+          focusSearchInput();
+        },
+      ).then((stop) => {
+        if (disposed) stop();
+        else cleanupNativeDrop = stop;
+      }).catch((error: unknown) => console.warn("Native file drop unavailable", error));
     }
 
     updateInputWidth();
@@ -345,8 +365,10 @@
     window.addEventListener("pointerdown", handleGlobalPointerDown);
 
     return () => {
+      disposed = true;
       window.removeEventListener("pointerdown", handleGlobalPointerDown);
       cleanupBridge?.();
+      cleanupNativeDrop?.();
     };
   });
 
@@ -415,6 +437,7 @@
     void store.chips.length;
     void store.pastedText;
     void store.pastedFiles;
+    void store.hasPastedImage;
     void store.dshOpen;
     void store.statusBanner;
     void store.searchError;
@@ -666,6 +689,8 @@
     if (item) {
       if (item.kind === "suggestion") {
         await store.submitAgentTurn(item.action.prompt_template);
+      } else if (item.kind === "mainPush") {
+        await store.selectMainPushItem(item.group, item.item);
       } else {
         await store.launchHit(item.hit);
       }
@@ -846,37 +871,8 @@
     }
   }
 
-  function handlePaste(e: ClipboardEvent) {
-    if (store.mode === "list" || isComposing) return;
-    const files = e.clipboardData?.files;
-    if (files && files.length > 0) {
-      e.preventDefault();
-      const items: PastedFileItem[] = Array.from(files).map((f) => ({
-        name: f.name,
-        path: (f as File & { path?: string }).path || f.name,
-        isDirectory: false,
-      }));
-      void store.setPastedFiles(items);
-      return;
-    }
-
-    const text = e.clipboardData?.getData("text/plain") ?? "";
-    if (!text) return;
-
-    const hasInputText = Boolean(store.query && store.query.trim().length > 0);
-    const hasSelection =
-      searchInput &&
-      searchInput.selectionStart !== null &&
-      searchInput.selectionStart !== searchInput.selectionEnd;
-
-    if (!hasInputText && !hasSelection) {
-      e.preventDefault();
-      void store.setPastedText(text);
-    }
-  }
-
   function hasFileTransfer(e: DragEvent): boolean {
-    if (draggingPinnedIndex !== null) return false;
+    if (isTauriRuntime() || draggingPinnedIndex !== null) return false;
     const types = e.dataTransfer?.types;
     if (!types) return false;
     return Array.from(types).includes("Files");
@@ -922,7 +918,6 @@
     const items: PastedFileItem[] = Array.from(files).map((f) => ({
       name: f.name,
       path: (f as File & { path?: string }).path || f.name,
-      isDirectory: f.type === "" && !f.name.includes("."),
     }));
     void store.setPastedFiles(items);
     focusSearchInput();
@@ -1190,6 +1185,16 @@
         {/if}
 
         {#if store.mode !== "list"}
+          {#if store.hasPastedImage}
+            <div class="pasted-files">
+              <span class="file-info"><span class="file-name">已粘贴图片</span></span>
+              <button type="button" class="pasted-remove" aria-label="清除图片" onclick={() => {
+                void store.clearPastedImage();
+                focusSearchInput();
+              }}>×</button>
+            </div>
+          {/if}
+
           {#if store.pastedFiles && store.pastedFiles.length > 0}
             <div class="pasted-files" title={store.pastedFiles.map((f) => f.path).join("\n")}>
               <span class="file-icon" aria-hidden="true">
@@ -1366,6 +1371,9 @@
             aria-activedescendant={ariaActivedescendantId}
             value={activeInputValue}
             placeholder=""
+            autocorrect="off"
+            autocapitalize="off"
+            spellcheck={false}
             oncompositionstart={() => {
               isComposing = true;
             }}
@@ -1396,7 +1404,7 @@
                 void store.onQueryChange(val);
               }
             }}
-            onpaste={handlePaste}
+            onpaste={(event) => void paste(event, searchInput, isComposing)}
           />
         </div>
       </div>
@@ -1525,7 +1533,7 @@
           {#if store.searchError}
             <div class="inline-alert error" role="alert">{store.searchError}</div>
           {:else if hasSearchContent}
-            {#if flatSearchHits.length > 0}
+            {#if flatSearchHits.length > 0 || (store.searchViewMode !== "list" && store.mainPushGroups.length > 0)}
               {#if store.searchViewMode === "list"}
                 <div
                   id="launcher-results-listbox"
@@ -1855,6 +1863,56 @@
                       </div>
                     </section>
                   {/if}
+
+                  {#each store.mainPushGroups as group (`mp:${group.plugin_id}:${group.feature_code}`)}
+                    {@const groupRowStart = navigationGrid.findIndex(
+                      (row) => row.type === "mainPush" && row.items[0].kind === "mainPush" && row.items[0].group === group,
+                    )}
+                    {@const groupIcon = validIconSrc(group.icon, brokenIcons, `mpg:${group.plugin_id}:${group.feature_code}`)}
+                    <section class="main-push-section" aria-label={group.explain || group.plugin_name}>
+                      <button
+                        type="button"
+                        class="section-header clickable"
+                        title={group.plugin_name}
+                        onclick={() => void store.enterMainPushGroup(group)}
+                      >
+                        <span class="section-title">{group.explain || group.plugin_name}</span>
+                        <span class="expand-btn-text">进入应用 ›</span>
+                      </button>
+                      <div class="push-list" role="listbox" aria-label={group.explain || group.plugin_name}>
+                        {#each group.items as item, idx (`${idx}:${item.text}`)}
+                          {@const isSelected = groupRowStart >= 0 && store.selectedRow === groupRowStart + idx}
+                          {@const iconKey = `mp:${group.plugin_id}:${group.feature_code}:${idx}`}
+                          {@const itemIcon = validIconSrc(item.icon, brokenIcons, iconKey) ?? groupIcon}
+                          <button
+                            type="button"
+                            id={`main-push-option-${groupRowStart + idx}`}
+                            role="option"
+                            aria-selected={isSelected}
+                            class="push-item"
+                            class:selected={isSelected}
+                            onclick={() => void store.selectMainPushItem(group, item)}
+                          >
+                            <span class="push-icon" aria-hidden="true">
+                              {#if itemIcon}
+                                <img src={itemIcon} alt="" width="18" height="18" draggable="false" onerror={() => markIconBroken(iconKey)} />
+                              {/if}
+                            </span>
+                            <span class="push-content">
+                              <span class="push-title">
+                                {#each highlightSegments(item.text, store.pastedText || store.query) as seg, sIdx (sIdx)}
+                                  {#if seg.match}<mark class="highlight">{seg.text}</mark>{:else}{seg.text}{/if}
+                                {/each}
+                              </span>
+                              {#if item.title}
+                                <span class="item-subtitle">{item.title}</span>
+                              {/if}
+                            </span>
+                          </button>
+                        {/each}
+                      </div>
+                    </section>
+                  {/each}
                 </div>
               {/if}
             {:else if !store.searchLoading}
