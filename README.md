@@ -7,6 +7,19 @@
 
 ---
 
+## macOS Quick Start / macOS 本机试用
+
+Apple Silicon 本地构建（ad-hoc 签名，不含公证或自动更新产物）：
+
+```bash
+APPLE_SIGNING_IDENTITY=- pnpm tauri build --ci --bundles app,dmg \
+  --config '{"bundle":{"createUpdaterArtifacts":false}}'
+```
+
+产物位于 `target/release/bundle/{macos,dmg}/`。启动后可用 `Alt+Space` 或菜单栏的 **Show Launcher**；快捷键被其他应用占用时，也可点击 Dock 图标或在 Finder 再次打开运行中的 app。将受信任、已解包的 ZTools 插件目录放在 `~/.aitools/plugins/ztools/` 下，重启后即可搜索。该流程不修改原插件文件，也不会迁移 ZTools 的数据库或全局设置。
+
+---
+
 ## Architecture Overview / 系统架构全景
 
 ```mermaid

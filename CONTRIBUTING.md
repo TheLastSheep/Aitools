@@ -4,11 +4,12 @@
 
 ---
 
-## 1. Spec-Driven Development Workflow (`SPEC-000`–`SPEC-014`)
+## 1. Spec-Driven Development Workflow
 
-1. **Spec Before Code (`AGENTS.md` Law #1):** Inspect the relevant specification in `docs/specs/` (see Section 4 of `AGENTS.md` for the full `SPEC-000`–`SPEC-014` index) before implementing features or modifying architecture boundaries. Update or propose spec clauses first if introducing new contracts.
+1. **Spec Before Code (`AGENTS.md` Law #1):** Inspect the relevant specification in `docs/specs/` (see Section 4 of `AGENTS.md` for the full specification index) before implementing features or modifying architecture boundaries. Update or propose spec clauses first if introducing new contracts.
 2. **Traceable Test Naming (`SPEC-000` Section 4):** Every numbered requirement (`SPEC-XXX-RY`) MUST have an automated test whose function name includes `spec_xxx_ry` (for example, `spec_012_r2_sdk_commands_enforce_plugin_isolation_and_persist_docs`).
-3. **Spec After Acceptance (`AGENTS.md` Law #2):** After tests pass, update the **Implementation & Verification Status** section at the bottom of the corresponding `SPEC-*.md` file with exact verified symbol and test names.
+3. **Evidence during implementation:** When a check finishes or a blocker is confirmed, record the date, clause ID, exact `spec_<num>_<behavior>` test or command, result, and measurement boundaries in the corresponding SPEC's **Implementation & Verification Status**. Label fixture, mock, and native evidence separately. A passing test is not user acceptance.
+4. **Spec After Acceptance (`AGENTS.md` Law #2):** On acceptance, record the accepted scope, verified traceability, measured benchmarks, and any accepted scope deltas. Keep open items explicit and do not relabel previous runs as current. For cross-SPEC work, link a short verification record with the current acceptance state, artifact identity, and next reproducible steps (see [ZTools replacement verification](docs/verification/ztools-replacement.md)).
 
 ---
 

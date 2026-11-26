@@ -17,6 +17,9 @@
    - All agent tool executions MUST pass through `aitools_ai::hitl::PolicyGuard` according to their declared risk tier (`Tier0ReadOnly`, `Tier1Mutating`, `Tier2Destructive`).
 6. **Chronological Observability:** Every cross-boundary operation (hotkey wake, context capture, DB sync, AI tool call, plugin IPC) must emit a `tracing` span carrying `trace_id` and `plugin_id` into `aitools-telemetry`.
 
+### SDD Continuity
+Record evidence when a test, benchmark, or manual check completes, not just at final delivery. Keep implemented, verified, and accepted states distinct. On resumption after context compaction or handoff, read the relevant SPEC status and verification record before changing the plan or rerunning checks. For the ZTools replacement effort, start with [its verification record](docs/verification/ztools-replacement.md). See [the contributor workflow](CONTRIBUTING.md#1-spec-driven-development-workflow) for what to persist.
+
 ## 3. Build & Verification Commands
 - Run workspace tests: `cargo test --workspace`
 - Run telemetry tests: `cargo test -p aitools-telemetry`
@@ -43,3 +46,4 @@
 - `SPEC-015` — ZTools zero-modification runtime (`INV-ZTOOLS-IMMUTABLE`), 3-tier Rust-first QuickJS Node-compat & `SystemNodeFallback` preload, and `aitools-sync://` parity
 - `SPEC-016` — Desktop host wiring, `aitools:guest-sandbox` capability split, Keychain HTTPS/SSE AI broker & streaming agent DAG
 - `SPEC-017` — Production Svelte launcher UI/UX, WCAG 2.2 AA theme tokens, CJK IME guard & CSP-compliant built-in plugins
+- `SPEC-018` — TBox mobile companion: desktop/mobile role split, Pro entitlement & North Star, A/B/C plugin grading via `targets`, shared-crate boundary, LAN pairing relay draft & store compliance gates
