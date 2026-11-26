@@ -5,6 +5,23 @@
   globalThis.window = globalThis;
   globalThis.self = globalThis;
 
+  // QuickJS has no WebAssembly; upstream Electron preloads do. Reading it records a
+  // sticky gap that survives the plugin's own try/catch (SPEC-015-R2b 1a).
+  let stickyGap = null;
+  if (!Object.prototype.hasOwnProperty.call(globalThis, 'WebAssembly')) {
+    Object.defineProperty(globalThis, 'WebAssembly', {
+      configurable: true,
+      enumerable: false,
+      get() {
+        stickyGap = stickyGap || 'WebAssembly';
+        throw new Error('__AITOOLS_NODE_COMPAT_GAP__:WebAssembly');
+      },
+    });
+  }
+  function gapPayload() {
+    return { ok: false, compatGap: stickyGap, error: '__AITOOLS_NODE_COMPAT_GAP__:' + stickyGap };
+  }
+
   function nativeCall(op, args) {
     const raw = globalThis.__aitools_native_node_op(
       String(op || ''),
@@ -1188,31 +1205,6 @@
     };
   }
 
-  globalThis.fetch = function(input, init) {
-    const opts = init && typeof init === 'object' ? init : {};
-    const targetUrl = typeof input === 'string' ? input : (input && input.url ? String(input.url) : String(input));
-    return Promise.resolve().then(() => {
-      const resp = hostBridgeCall('http/request', {
-        url: targetUrl,
-        method: String(opts.method || 'GET').toUpperCase(),
-        headers: opts.headers || {},
-        body: opts.body == null ? null : String(opts.body),
-      });
-      const bodyStr = resp && resp.body != null ? String(resp.body) : '';
-      const status = Number(resp && resp.status || 200);
-      return {
-        ok: resp && typeof resp.ok === 'boolean' ? resp.ok : (status >= 200 && status < 300),
-        status,
-        statusText: String(resp && resp.statusText || ''),
-        url: String(resp && resp.url || targetUrl),
-        headers: (resp && resp.headers) || {},
-        text: () => Promise.resolve(bodyStr),
-        json: () => Promise.resolve(JSON.parse(bodyStr || 'null')),
-        arrayBuffer: () => Promise.resolve(utf8Encode(bodyStr).buffer),
-      };
-    });
-  };
-
   function makeZlibModule() {
     function wrapSync(subOp) {
       return function(data) {
@@ -1650,7 +1642,7 @@
     'TextEncoder', 'TextDecoder', 'Buffer', 'URL', 'URLSearchParams',
     'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'setImmediate', 'clearImmediate', 'queueMicrotask',
     'matchMedia', 'addEventListener', 'removeEventListener', 'dispatchEvent',
-    'console', 'process', 'fetch',
+    'console', 'process', 'fetch', 'AbortSignal', 'AbortController',
   ]);
 
   let preRequireWindowKeys = new Set();
@@ -1732,7 +1724,7 @@
     return out;
   }
 
-  function callbackSetList(items) {
+  function sendListPush(dispatch, items) {
     const rawList = Array.isArray(items) ? items : [];
     const normalized = rawList.map((item) => {
       const obj = item && typeof item === 'object' ? item : { title: String(item == null ? '' : item) };
@@ -1743,8 +1735,14 @@
         payload: obj.payload !== undefined ? obj.payload : obj,
       };
     });
-    hostBridgeCall('callbackSetList', { items: normalized });
+    hostBridgeCall('callbackSetList', { items: normalized, dispatch });
     return true;
+  }
+
+  // One callback per dispatch so the host can attribute late pushes (SPEC-004-R2b).
+  function callbackSetListFor(dispatch) {
+    const tag = dispatch == null ? null : String(dispatch);
+    return (items) => sendListPush(tag, items);
   }
 
   const asyncSlots = new Map();
@@ -1803,7 +1801,7 @@
         const action = p.action && typeof p.action === 'object' ? p.action : { code: featureCode };
         const entry = findFeatureEntry(featureCode);
         if (entry && entry.args && typeof entry.args.enter === 'function') {
-          const res = await entry.args.enter(action, callbackSetList);
+          const res = await entry.args.enter(action, callbackSetListFor(p.dispatch));
           return { handled: true, mode: String(entry.mode || 'list'), result: res === undefined ? null : res };
         }
         const lc = globalThis.__aitools_lifecycle__ || {};
@@ -1823,7 +1821,7 @@
         const query = String(p.query == null ? '' : p.query);
         const entry = findFeatureEntry(featureCode);
         if (entry && entry.args && typeof entry.args.search === 'function') {
-          const res = await entry.args.search(action, query, callbackSetList);
+          const res = await entry.args.search(action, query, callbackSetListFor(p.dispatch));
           return { handled: true, result: res === undefined ? null : res };
         }
         const lc = globalThis.__aitools_lifecycle__ || {};
@@ -1842,7 +1840,7 @@
           : rawItem;
         const entry = findFeatureEntry(featureCode);
         if (entry && entry.args && typeof entry.args.select === 'function') {
-          const res = await entry.args.select(action, itemData, callbackSetList);
+          const res = await entry.args.select(action, itemData, callbackSetListFor(p.dispatch));
           return { handled: true, result: res === undefined ? null : res };
         }
         const lc = globalThis.__aitools_lifecycle__ || {};
@@ -1861,6 +1859,19 @@
           return res === undefined ? [] : res;
         }
         return [];
+      }
+      case 'main_push_select': {
+        // Upstream calls selectCallback synchronously; only a literal `true` enters.
+        const lc = globalThis.__aitools_lifecycle__ || {};
+        const cb = lc.mainPush && lc.mainPush.selectCb;
+        if (typeof cb !== 'function') return false;
+        try {
+          const res = cb(p.selectData && typeof p.selectData === 'object' ? p.selectData : {});
+          if (res && typeof res.then === 'function') res.then(undefined, () => {});
+          return res === true;
+        } catch (_) {
+          return false;
+        }
       }
       case 'invoke_window_prop': {
         const propPath = String(p.propPath || '');
@@ -1912,11 +1923,13 @@
       Promise.resolve().then(() => executeMethod(method, params)).then(
         (val) => {
           slot.done = true;
-          slot.payload = JSON.stringify({ ok: true, data: val === undefined ? null : val });
+          slot.payload = JSON.stringify(
+            stickyGap ? gapPayload() : { ok: true, data: val === undefined ? null : val }
+          );
         },
         (err) => {
           slot.done = true;
-          slot.payload = JSON.stringify(errorPayload(err));
+          slot.payload = JSON.stringify(stickyGap ? gapPayload() : errorPayload(err));
         }
       );
       return slotId;

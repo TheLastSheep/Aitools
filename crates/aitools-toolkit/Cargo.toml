@@ -1,0 +1,14 @@
+[package]
+name = "aitools-toolkit"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.80"
+description = "Pure, I/O-free text and conversion tool logic shared by aitools desktop plugins and the TBox mobile companion (SPEC-018-R9)"
+
+[dependencies]
+base64 = "0.22"
+
+[dev-dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"

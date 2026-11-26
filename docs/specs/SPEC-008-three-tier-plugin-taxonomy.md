@@ -21,6 +21,8 @@
 - **SPEC-008-R3 (Wasm Resource Quotas):** Every `rust-wasm` plugin instance MUST execute inside a `wasmtime::Store` capped at 64 MB linear memory and configurable epoch/fuel execution timeouts (default 5,000 ms per tool call) to prevent runaway plugins from stalling the host.
 - **SPEC-008-R4 (Manifest v2 Schema):** `aitools.manifest.json` MUST declare `id`, `name`, `version`, `runtime` (`native-ui` | `rust-wasm` | `hybrid`), `permissions` (explicit capability allowlist), `ai_tools` (JSON Schema tool definitions), and optional `skill_file` (default `SKILL.md`).
 
+- **SPEC-008-R3a (On-demand Wasmtime):** Desktop startup, catalog/search, and legacy preload MUST NOT initialize a Wasmtime engine. After media and fault checks, the first Tier 3 run initializes one shared host with the existing quotas; later runs reuse it. An initialization error belongs to the requested operation rather than startup and does not cache a failed host. Traceability: [`spec_008_r3a_only_tier3_launch_initializes_and_reuses_the_engine`](../../crates/tauri-plugin-aitools/src/launcher_regressions.rs).
+
 ## 3. Implementation & Verification Status (Updated 2026-11-18)
 
 - **Status:** Tier 1 JS bridge, 3-tier ZTools zero-mod preload runtime, and Tier 3 Wasmtime host implemented and Wave 3 verified:
@@ -31,3 +33,5 @@
 - **Completed & Verified Built-ins / WebView Wiring:** Tauri child webview registration helper `build_plugin_window` with `WebviewWindowBuilder::initialization_script` in `crates/tauri-plugin-aitools/src/lib.rs`, plus all 8 core built-in plugins under `plugins/builtin/` (`clipboard-history`, `translation`, `terminal-launchpad`, `dev-docs-reference`, `json-codec`, `timestamp-calc`, `snipaste-legacy`, `todo-legacy`) verified by `spec_008_builtin_plugins_pass_audit_and_classification`, `spec_017_r5_builtin_plugins_csp_clean_styled_and_auditable` (`crates/aitools-cli/src/lib.rs`), `spec_012_r3_executes_builtin_wasm_plugins` (`crates/aitools-wasm-host/src/lib.rs`), and `aitools plugin audit` (`skill_valid: true`, `warnings: []` across all 8).
 - **Verified By Wave 3 (`@verifier`, 2026-11-18):** `cargo test --workspace` (81/81 passed, 0 failed, 0 ignored) and `AITOOLS_PURE_RUST_PRELOAD=1 cargo test -p aitools-js-bridge` (5 unit + 8 integration passed).
 - **Pending Scope:** Full WIT host-capability component bindings for live Wasm component invocations beyond current Wasmtime host checks.
+
+- **R3a implemented and tested (2026-11-19):** The real desktop session test indexes Wasm and legacy fixtures, launches QuickJS without initializing Wasmtime, verifies a fault-injected Wasm launch leaves the engine absent, and checks two successful Tier 3 calls reuse the same engine. No quota or manifest change. See the [verification record](../verification/ztools-replacement.md) for idle RSS comparison.

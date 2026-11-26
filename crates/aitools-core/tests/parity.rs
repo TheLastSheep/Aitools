@@ -94,6 +94,41 @@ fn spec_005_r4_ztools_media_contract_parity() {
 }
 
 #[test]
+fn spec_005_r4a_ztools_file_regex_uses_ascii_digit_classes() {
+    let raw = include_str!("fixtures/launcher-file-digit-cases.json");
+    let fixture: MediaCasesFile = serde_json::from_str(raw).expect("valid file digit fixture");
+    let mut failures = Vec::new();
+    for case in fixture.cases {
+        let target = feature_with_cmd(case.command);
+        for bank_size in [1, 10] {
+            let mut features = vec![target.clone()];
+            for i in 1..bank_size {
+                let cmd = serde_json::from_value(serde_json::json!({
+                    "type": "files",
+                    "match": format!("/^unrelated-{i}$/"),
+                }))
+                .expect("valid unrelated filename rule");
+                let mut unrelated = feature_with_cmd(cmd);
+                unrelated.code = format!("unrelated-{i}");
+                features.push(unrelated);
+            }
+            let index = FeatureSearchIndex::build(&features);
+            let hits = index
+                .search_file_content(&case.files)
+                .expect("file content search");
+            let matched = hits.iter().any(|hit| hit.feature_code == target.code);
+            if matched != case.expected {
+                failures.push(format!(
+                    "{} with {bank_size} rules: expected {}, got {matched}",
+                    case.name, case.expected
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
 fn spec_003_r1_ztools_manifest_quirks_parse_cleanly() {
     let json = r#"{
         "name": "Quirky Plugin",

@@ -17,6 +17,9 @@ use thiserror::Error;
 use zip::write::SimpleFileOptions;
 use zip::{DateTime as ZipDateTime, ZipWriter};
 
+pub mod collab_activity;
+pub mod relay_serve;
+
 const MAX_PLUGIN_BUNDLE_BYTES: u64 = 10 * 1024 * 1024; // 10 MB
 
 /// Errors returned by `aitools-cli` commands and tooling operations.
@@ -39,6 +42,12 @@ pub enum CliError {
 
     #[error("telemetry error: {0}")]
     Telemetry(#[from] aitools_telemetry::TelemetryError),
+
+    #[error("relay error: {0}")]
+    Relay(#[from] aitools_relay::RelayError),
+
+    #[error("qr render error: {0}")]
+    Qr(String),
 
     #[error("audit failed: {0}")]
     AuditFailed(String),

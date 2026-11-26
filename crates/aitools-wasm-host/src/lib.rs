@@ -9,6 +9,10 @@ use thiserror::Error;
 use tracing::info_span;
 use wasmtime::{Config, Engine, Instance, Module, Store, StoreLimits, StoreLimitsBuilder};
 
+mod string_abi;
+
+pub use string_abi::{StringToolReply, MAX_STRING_REQUEST_BYTES};
+
 pub const MAX_WASM_MEMORY_BYTES: usize = 64 * 1024 * 1024; // 64 MB cap (SPEC-008-R3)
 pub const DEFAULT_EXECUTION_TIMEOUT: Duration = Duration::from_millis(5_000);
 pub const DEFAULT_FUEL_BUDGET: u64 = 10_000_000;
@@ -24,6 +28,10 @@ pub enum WasmHostError {
 
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+
+    /// The plugin violated the `SPEC-018-R13` string ABI.
+    #[error("plugin string ABI error: {0}")]
+    Abi(String),
 }
 
 /// Convenience result alias for [`WasmHostError`].
@@ -49,6 +57,9 @@ impl Default for WasmQuotas {
 
 struct HostState {
     limits: StoreLimits,
+    max_fuel: u64,
+    /// Set once a string-ABI call traps; the guest state is then undefined (`SPEC-018-R13`).
+    trapped: bool,
 }
 
 /// Sandboxed Wasmtime engine enforcing memory & fuel caps (`SPEC-008-R3`).
@@ -104,7 +115,14 @@ impl WasmPluginHost {
             .instances(4)
             .tables(4)
             .build();
-        let mut store = Store::new(&self.engine, HostState { limits });
+        let mut store = Store::new(
+            &self.engine,
+            HostState {
+                limits,
+                max_fuel: self.quotas.max_fuel,
+                trapped: false,
+            },
+        );
         store.limiter(|state| &mut state.limits);
         store.set_fuel(self.quotas.max_fuel)?;
         store.set_epoch_deadline(1);

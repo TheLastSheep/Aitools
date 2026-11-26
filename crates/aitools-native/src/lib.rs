@@ -7,13 +7,29 @@ pub mod app_catalog;
 pub mod context;
 pub mod hotkey;
 pub mod icon_analysis;
+pub mod launcher_focus;
+pub mod launcher_image;
+/// Native presentation for the desktop launch surface.
+#[cfg(target_os = "macos")]
+pub mod launcher_presentation;
+mod live_context;
+#[cfg(target_os = "macos")]
+pub mod macos_application_action;
+#[cfg(target_os = "macos")]
+mod macos_ax_snapshot;
+#[cfg(target_os = "macos")]
+mod macos_copied_files;
+#[cfg(target_os = "macos")]
+pub mod macos_launcher_paste;
 pub mod secrets;
 pub mod vibrancy;
+mod wake_selection;
 
 use thiserror::Error;
 
 /// Errors returned by native OS integration primitives.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum NativeError {
     #[error("hotkey rejected: {0}")]
     HotkeyRejected(String),

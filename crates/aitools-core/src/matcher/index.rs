@@ -7,9 +7,8 @@ use tracing::info_span;
 use crate::models::{Cmd, CmdType, FeatureEntry};
 
 use super::{
-    match_precomputed_pinyin, media_content, media_regex, text_content, to_pinyin_full_lower,
-    to_pinyin_initials_lower, typed_text_pattern, typed_text_regex, MatchResult, SCORE_CONTAINS,
-    SCORE_EXACT, SCORE_FUZZY, SCORE_OVER, SCORE_PINYIN, SCORE_PREFIX, SCORE_REGEX,
+    literal_alias::LiteralAlias, media_content, media_regex, text_content, typed_text_pattern,
+    typed_text_regex, MatchResult, SCORE_EXACT, SCORE_FUZZY, SCORE_OVER, SCORE_REGEX,
 };
 
 /// Display metadata retained in [`FeatureSearchIndex`] for enriching launcher hits (`SPEC-017-R3`).
@@ -48,12 +47,7 @@ pub(super) struct IndexedFeature {
 
 #[derive(Debug, Clone)]
 pub(super) enum IndexedCmd {
-    Text {
-        lower: String,
-        is_ascii: bool,
-        pinyin_initials: Option<String>,
-        pinyin_full: Option<String>,
-    },
+    Text(LiteralAlias),
     Regex {
         ordinary_pattern: Option<usize>,
         fixed_pattern: Option<usize>,
@@ -135,30 +129,7 @@ impl FeatureSearchIndex {
                     .cmds
                     .iter()
                     .map(|cmd| match cmd {
-                        Cmd::Text(text) => {
-                            let is_ascii = text.is_ascii();
-                            let lower = if is_ascii {
-                                text.to_ascii_lowercase()
-                            } else {
-                                text.to_lowercase()
-                            };
-                            let (pinyin_initials, pinyin_full) = if !is_ascii
-                                && text.chars().any(|c| !c.is_ascii() && c.is_alphabetic())
-                            {
-                                (
-                                    Some(to_pinyin_initials_lower(text)),
-                                    Some(to_pinyin_full_lower(text)),
-                                )
-                            } else {
-                                (None, None)
-                            };
-                            IndexedCmd::Text {
-                                lower,
-                                is_ascii,
-                                pinyin_initials,
-                                pinyin_full,
-                            }
-                        }
+                        Cmd::Text(text) => IndexedCmd::Text(LiteralAlias::new(text)),
                         Cmd::Typed(typed) => match typed.type_ {
                             CmdType::Regex => IndexedCmd::Regex {
                                 ordinary_pattern: text_regex.pattern_id(
@@ -251,30 +222,7 @@ impl FeatureSearchIndex {
             let mut best: Option<(i32, &'static str)> = None;
             for cmd in &feature.cmds {
                 let matched = match cmd {
-                    IndexedCmd::Text {
-                        lower,
-                        is_ascii,
-                        pinyin_initials,
-                        pinyin_full,
-                    } => {
-                        if lower == &query_lower {
-                            Some((SCORE_EXACT, "exact"))
-                        } else if lower.starts_with(&query_lower) {
-                            Some((SCORE_PREFIX, "prefix"))
-                        } else if !*is_ascii
-                            && match_precomputed_pinyin(
-                                pinyin_initials.as_deref(),
-                                pinyin_full.as_deref(),
-                                &query_lower,
-                            )
-                        {
-                            Some((SCORE_PINYIN, "pinyin"))
-                        } else if lower.contains(&query_lower) {
-                            Some((SCORE_CONTAINS, "contains"))
-                        } else {
-                            None
-                        }
-                    }
+                    IndexedCmd::Text(alias) => alias.classify(&query_lower),
                     IndexedCmd::Regex {
                         ordinary_pattern,
                         min_length,
@@ -339,9 +287,9 @@ impl FeatureSearchIndex {
                 let mut best_fuzzy: Option<u32> =
                     pattern.score(Utf32Str::new(&feature.label_lower, &mut buf), &mut matcher);
                 for cmd in &feature.cmds {
-                    if let IndexedCmd::Text { lower, .. } = cmd {
+                    if let IndexedCmd::Text(alias) = cmd {
                         if let Some(score) =
-                            pattern.score(Utf32Str::new(lower, &mut buf), &mut matcher)
+                            pattern.score(Utf32Str::new(&alias.lower, &mut buf), &mut matcher)
                         {
                             best_fuzzy = Some(best_fuzzy.map_or(score, |prev| prev.max(score)));
                         }

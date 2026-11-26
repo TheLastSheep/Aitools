@@ -2,10 +2,13 @@ use thiserror::Error;
 
 /// Unified error type for `aitools-core`.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum AitoolsError {
     #[error("storage error: {0}")]
     Storage(String),
 
+    /// LMDB failure; only present with the `storage` feature (`SPEC-018-R4`).
+    #[cfg(feature = "storage")]
     #[error("lmdb error: {0}")]
     Lmdb(#[from] heed::Error),
 

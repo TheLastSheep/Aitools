@@ -3,6 +3,8 @@ resolver = "2"
 members = [
     "crates/aitools-telemetry",
     "crates/aitools-core",
+    "crates/aitools-toolkit",
+    "crates/aitools-relay",
     "crates/aitools-native",
     "crates/aitools-ai",
     "crates/aitools-js-bridge",

@@ -1,0 +1,196 @@
+{
+  "cases": [
+    {
+      "name": "ascii digit filename",
+      "files": [
+        {
+          "path": "/fixture/sample-23.PNG",
+          "name": "sample-23.PNG",
+          "isFile": true,
+          "isDirectory": false
+        },
+        {
+          "path": "/fixture/sample-08.png",
+          "name": "sample-08.png",
+          "isFile": true,
+          "isDirectory": false
+        }
+      ],
+      "command": {
+        "type": "files",
+        "fileType": "file",
+        "extensions": [
+          "png"
+        ],
+        "match": "/^sample-\\d{2}\\.png$/i"
+      },
+      "expected": true
+    },
+    {
+      "name": "one non-ascii digit filename rejects whole selection",
+      "files": [
+        {
+          "path": "/fixture/sample-23.PNG",
+          "name": "sample-23.PNG",
+          "isFile": true,
+          "isDirectory": false
+        },
+        {
+          "path": "/fixture/sample-２３.png",
+          "name": "sample-２３.png",
+          "isFile": true,
+          "isDirectory": false
+        }
+      ],
+      "command": {
+        "type": "files",
+        "fileType": "file",
+        "extensions": [
+          "png"
+        ],
+        "match": "/^sample-\\d{2}\\.png$/i"
+      },
+      "expected": false
+    },
+    {
+      "name": "arabic-indic digits not ascii with unicode flag",
+      "files": [
+        {
+          "path": "/fixture/sample-٢٣.png",
+          "name": "sample-٢٣.png",
+          "isFile": true,
+          "isDirectory": false
+        }
+      ],
+      "command": {
+        "type": "files",
+        "fileType": "file",
+        "extensions": [
+          "png"
+        ],
+        "match": "/^sample-\\d{2}\\.png$/u"
+      },
+      "expected": false
+    },
+    {
+      "name": "non-ascii digit belongs to D",
+      "files": [
+        {
+          "path": "/fixture/sample-２.png",
+          "name": "sample-２.png",
+          "isFile": true,
+          "isDirectory": false
+        }
+      ],
+      "command": {
+        "type": "files",
+        "fileType": "file",
+        "extensions": [
+          "png"
+        ],
+        "match": "/^sample-\\D\\.png$/u"
+      },
+      "expected": true
+    },
+    {
+      "name": "ascii digit does not belong to D",
+      "files": [
+        {
+          "path": "/fixture/sample-2.png",
+          "name": "sample-2.png",
+          "isFile": true,
+          "isDirectory": false
+        }
+      ],
+      "command": {
+        "type": "files",
+        "fileType": "file",
+        "extensions": [
+          "png"
+        ],
+        "match": "/^sample-\\D\\.png$/u"
+      },
+      "expected": false
+    },
+    {
+      "name": "digit escape inside a class",
+      "files": [
+        {
+          "path": "/fixture/sample-٢.png",
+          "name": "sample-٢.png",
+          "isFile": true,
+          "isDirectory": false
+        }
+      ],
+      "command": {
+        "type": "files",
+        "fileType": "file",
+        "extensions": [
+          "png"
+        ],
+        "match": "/^sample-[\\dA]\\.png$/u"
+      },
+      "expected": false
+    },
+    {
+      "name": "non-digit escape inside a class",
+      "files": [
+        {
+          "path": "/fixture/sample-２.png",
+          "name": "sample-２.png",
+          "isFile": true,
+          "isDirectory": false
+        }
+      ],
+      "command": {
+        "type": "files",
+        "fileType": "file",
+        "extensions": [
+          "png"
+        ],
+        "match": "/^sample-[\\D]\\.png$/u"
+      },
+      "expected": true
+    },
+    {
+      "name": "negated digit class includes non-ascii digits",
+      "files": [
+        {
+          "path": "/fixture/sample-２.png",
+          "name": "sample-２.png",
+          "isFile": true,
+          "isDirectory": false
+        }
+      ],
+      "command": {
+        "type": "files",
+        "fileType": "file",
+        "extensions": [
+          "png"
+        ],
+        "match": "/^sample-[^\\d]\\.png$/u"
+      },
+      "expected": true
+    },
+    {
+      "name": "an escaped backslash does not start a digit class",
+      "files": [
+        {
+          "path": "/fixture/sample-\\d.png",
+          "name": "sample-\\d.png",
+          "isFile": true,
+          "isDirectory": false
+        }
+      ],
+      "command": {
+        "type": "files",
+        "fileType": "file",
+        "extensions": [
+          "png"
+        ],
+        "match": "/^sample-\\\\d\\.png$/u"
+      },
+      "expected": true
+    }
+  ]
+}

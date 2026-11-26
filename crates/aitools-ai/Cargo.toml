@@ -6,6 +6,7 @@ description = "AI-native dual-mode launcher promotion, model broker, semantic to
 
 [dependencies]
 aitools-core = { path = "../aitools-core" }
+aitools-relay = { path = "../aitools-relay" }
 aitools-telemetry = { path = "../aitools-telemetry" }
 reqwest = { workspace = true }
 serde = { workspace = true }

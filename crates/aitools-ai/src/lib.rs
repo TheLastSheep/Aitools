@@ -1,8 +1,10 @@
 //! `aitools-ai` — Native AI & Agent-Based Tool Platform (`SPEC-007`, `SPEC-009-R2/R5`, `INV-SEC-04`).
 //!
-//! Strictly adheres to `SPEC-000`: depends only on `aitools-core` and `aitools-telemetry`.
+//! Strictly adheres to `SPEC-000`: depends on `aitools-core`, `aitools-telemetry` and, for
+//! relay mapping only (`SPEC-018-R5.6`), the dependency-free `aitools-relay`.
 
 pub mod broker;
+pub mod clip_sync;
 pub mod context_fusion;
 pub mod harness;
 pub mod hitl;
@@ -10,6 +12,7 @@ pub mod launcher;
 pub mod mcp_client;
 pub mod planner;
 pub mod registry;
+pub mod relay_context;
 pub mod skills;
 pub mod stream;
 

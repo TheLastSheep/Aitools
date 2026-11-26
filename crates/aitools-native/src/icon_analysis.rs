@@ -14,9 +14,11 @@ const MIN_SIMILARITY_RATIO: f64 = 0.85;
 const MIN_TRANSPARENCY_RATIO: f64 = 0.10;
 const MIN_OPAQUE_PIXELS: usize = 20;
 const MAX_ICON_FILE_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_DATA_URL_BASE64_BYTES: usize = 22 * 1024 * 1024;
 
 /// Result of ZTools-parity monochrome icon color analysis (`SPEC-016-R2`).
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct IconAdaptation {
     /// Whether the icon is a pure-color silhouette over a transparent background.
     pub is_simple_icon: bool,
@@ -41,6 +43,20 @@ impl IconAdaptation {
 }
 
 /// Analyzes raw RGBA (`[r, g, b, a]`) pixels using ZTools's 1,600-point sampling heuristic.
+///
+/// # Examples
+///
+/// ```
+/// use aitools_native::icon_analysis::analyze_rgba_pixels;
+///
+/// // 8x8 icon: half transparent border, half solid near-black silhouette (32 opaque pixels > 20)
+/// let mut rgba = vec![0u8; 8 * 8 * 4];
+/// for px in rgba.chunks_exact_mut(4).skip(32) {
+///     px.copy_from_slice(&[16, 16, 16, 255]);
+/// }
+/// let res = analyze_rgba_pixels(8, 8, &rgba);
+/// assert_eq!(res.icon_is_dark_hint(), Some(true));
+/// ```
 #[must_use]
 pub fn analyze_rgba_pixels(width: u32, height: u32, rgba: &[u8]) -> IconAdaptation {
     let total_pixels = (width as usize).saturating_mul(height as usize);
@@ -97,8 +113,11 @@ pub fn analyze_rgba_pixels(width: u32, height: u32, rgba: &[u8]) -> IconAdaptati
         idx = idx.saturating_add(byte_stride);
     }
 
-    let transparency_ratio = (total_sampled - opaque_pixels) as f64 / total_sampled as f64;
-    let similarity_ratio = similar_pixels as f64 / opaque_pixels as f64;
+    let total_sampled_f64 = f64::from(u32::try_from(total_sampled).unwrap_or(u32::MAX));
+    let opaque_f64 = f64::from(u32::try_from(opaque_pixels).unwrap_or(u32::MAX));
+    let similar_f64 = f64::from(u32::try_from(similar_pixels).unwrap_or(u32::MAX));
+    let transparency_ratio = (total_sampled_f64 - opaque_f64) / total_sampled_f64;
+    let similarity_ratio = similar_f64 / opaque_f64;
     let is_pure_color_icon = similarity_ratio > MIN_SIMILARITY_RATIO
         && transparency_ratio > MIN_TRANSPARENCY_RATIO
         && opaque_pixels > MIN_OPAQUE_PIXELS;
@@ -155,23 +174,29 @@ pub fn analyze_icon_path(path: &Path) -> IconAdaptation {
 
 /// Decodes a `data:image/...;base64,...` icon URI and runs [`analyze_icon_bytes`].
 ///
-/// Non-base64, non-image, SVG, or malformed data URIs safely return [`IconAdaptation::default`].
+/// Non-base64, non-image, SVG, oversized (`> 16 MiB`), or malformed data URIs safely return
+/// [`IconAdaptation::default`].
 #[must_use]
 pub fn analyze_icon_data_url(data_url: &str) -> IconAdaptation {
     let trimmed = data_url.trim();
-    if !trimmed.starts_with("data:image/") {
-        return IconAdaptation::default();
-    }
     let Some((header, payload)) = trimmed.split_once(',') else {
         return IconAdaptation::default();
     };
-    if !header.to_ascii_lowercase().contains(";base64") {
+    let header_lower = header.to_ascii_lowercase();
+    if !header_lower.starts_with("data:image/")
+        || header_lower.starts_with("data:image/svg+xml")
+        || !header_lower.contains(";base64")
+    {
         return IconAdaptation::default();
     }
-    let decoded = match BASE64_STANDARD.decode(payload.trim()) {
+    let payload_trimmed = payload.trim();
+    if payload_trimmed.is_empty() || payload_trimmed.len() > MAX_DATA_URL_BASE64_BYTES {
+        return IconAdaptation::default();
+    }
+    let decoded = match BASE64_STANDARD.decode(payload_trimmed) {
         Ok(bytes) => bytes,
         Err(_) => {
-            let compact: String = payload
+            let compact: String = payload_trimmed
                 .chars()
                 .filter(|c| !c.is_ascii_whitespace())
                 .collect();
@@ -181,6 +206,9 @@ pub fn analyze_icon_data_url(data_url: &str) -> IconAdaptation {
             bytes
         }
     };
+    if (decoded.len() as u64) > MAX_ICON_FILE_BYTES {
+        return IconAdaptation::default();
+    }
     analyze_icon_bytes(&decoded)
 }
 
@@ -249,8 +277,8 @@ mod tests {
         let mut img = RgbaImage::from_pixel(32, 32, Rgba([0, 0, 0, 0]));
         for y in 8..24 {
             for x in 8..24 {
-                let r = ((x - 8) * 16).min(255) as u8;
-                let b = ((y - 8) * 16).min(255) as u8;
+                let r = u8::try_from(((x - 8) * 16).min(255)).unwrap_or(255);
+                let b = u8::try_from(((y - 8) * 16).min(255)).unwrap_or(255);
                 img.put_pixel(x, y, Rgba([r, 80, b, 255]));
             }
         }
@@ -301,8 +329,138 @@ mod tests {
         let data_url = format!("data:image/png;base64,{b64}");
         assert_eq!(analyze_icon_data_url(&data_url), from_bytes);
         assert_eq!(
+            analyze_icon_data_url(&format!("  DATA:IMAGE/PNG;BASE64, {b64} \n")),
+            from_bytes,
+            "case-insensitive RFC 2397 header and surrounding whitespace must decode cleanly"
+        );
+        let wrapped_b64 = b64
+            .as_bytes()
+            .chunks(40)
+            .map(|c| std::str::from_utf8(c).unwrap())
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert_eq!(
+            analyze_icon_data_url(&format!("data:image/png;base64,{wrapped_b64}")),
+            from_bytes,
+            "base64 payload with embedded newlines must decode cleanly"
+        );
+        assert_eq!(
             analyze_icon_data_url("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="),
             IconAdaptation::default()
+        );
+        assert_eq!(
+            analyze_icon_data_url("data:image/png,raw-non-base64"),
+            IconAdaptation::default()
+        );
+
+        let oversized_payload = "A".repeat(MAX_DATA_URL_BASE64_BYTES + 4);
+        assert_eq!(
+            analyze_icon_data_url(&format!("data:image/png;base64,{oversized_payload}")),
+            IconAdaptation::default()
+        );
+    }
+
+    #[test]
+    fn heuristic_thresholds_enforce_strict_boundaries() {
+        // Build a width x 1 RGBA slice where opaque_count pixels are primary dark monochrome
+        // and the remainder are transparent or outlier-colored.
+        let make_row = |total: usize, opaque: usize, alpha: u8, outlier: usize, rgb: [u8; 3]| {
+            let mut rgba = vec![0u8; total * 4];
+            for i in 0..opaque {
+                let offset = i * 4;
+                let color = if i < outlier {
+                    [200, 200, 200] // distant from [10, 10, 10]
+                } else {
+                    rgb
+                };
+                rgba[offset] = color[0];
+                rgba[offset + 1] = color[1];
+                rgba[offset + 2] = color[2];
+                rgba[offset + 3] = alpha;
+            }
+            rgba
+        };
+
+        let cases: &[(&str, Vec<u8>, u32, Option<bool>)] = &[
+            (
+                "opaque_pixels == 20 (strict > 20 fails)",
+                make_row(40, 20, 255, 0, [10, 10, 10]),
+                40,
+                None,
+            ),
+            (
+                "opaque_pixels == 21 passes",
+                make_row(40, 21, 255, 0, [10, 10, 10]),
+                40,
+                Some(true),
+            ),
+            (
+                "alpha == 20 (strict > 20 fails)",
+                make_row(40, 30, 20, 0, [10, 10, 10]),
+                40,
+                None,
+            ),
+            (
+                "alpha == 21 passes",
+                make_row(40, 30, 21, 0, [10, 10, 10]),
+                40,
+                Some(true),
+            ),
+            (
+                "transparency_ratio == 0.10 (10/100, strict > 0.10 fails)",
+                make_row(100, 90, 255, 0, [10, 10, 10]),
+                100,
+                None,
+            ),
+            (
+                "transparency_ratio == 0.11 (11/100) passes",
+                make_row(100, 89, 255, 0, [10, 10, 10]),
+                100,
+                Some(true),
+            ),
+            (
+                "similarity_ratio == 0.85 (68/80, strict > 0.85 fails)",
+                make_row(100, 80, 255, 12, [10, 10, 10]),
+                100,
+                None,
+            ),
+            (
+                "similarity_ratio == 0.8625 (69/80) passes",
+                make_row(100, 80, 255, 11, [10, 10, 10]),
+                100,
+                Some(true),
+            ),
+            (
+                "mid-gray above luminance 0.50 is light",
+                make_row(40, 25, 255, 0, [130, 130, 130]),
+                40,
+                Some(false),
+            ),
+        ];
+
+        for (label, rgba, width, expected_hint) in cases {
+            let got = analyze_rgba_pixels(*width, 1, rgba).icon_is_dark_hint();
+            assert_eq!(got, *expected_hint, "boundary case failed: {label}");
+        }
+
+        // Euclidean color distance < 30.0 (29, 0, 0) vs >= 30.0 (30, 0, 0)
+        let mut near_rgb = make_row(40, 25, 255, 0, [10, 10, 10]);
+        for i in 0..6 {
+            // 6/25 = 24% pixels shifted by delta=29 along R (< 30.0 -> still 100% similar)
+            near_rgb[i * 4] = 39;
+        }
+        assert_eq!(
+            analyze_rgba_pixels(40, 1, &near_rgb).icon_is_dark_hint(),
+            Some(true)
+        );
+        let mut far_rgb = make_row(40, 25, 255, 0, [10, 10, 10]);
+        for i in 0..6 {
+            // 6/25 = 24% pixels shifted by delta=30 along R (not < 30.0 -> similarity 19/25 = 0.76 <= 0.85)
+            far_rgb[i * 4] = 40;
+        }
+        assert_eq!(
+            analyze_rgba_pixels(40, 1, &far_rgb).icon_is_dark_hint(),
+            None
         );
     }
 }

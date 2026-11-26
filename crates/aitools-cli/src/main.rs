@@ -1,5 +1,7 @@
+use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
+use aitools_cli::relay_serve::{relay_serve, RelayServeConfig};
 use aitools_cli::{
     analyze_logs_dir, audit_plugin, export_logs, import_diag_to_ztrace, init_plugin,
     migrate_legacy_plugin, pack_plugin, replay_ztrace, serve_mcp_stdio, PluginTemplate,
@@ -30,6 +32,11 @@ enum Commands {
     Harness {
         #[command(subcommand)]
         action: HarnessCommands,
+    },
+    /// Phone relay receiver (`SPEC-018-R5.8`).
+    Relay {
+        #[command(subcommand)]
+        action: RelayCommands,
     },
     Doctor {
         #[arg(long)]
@@ -105,6 +112,34 @@ enum HarnessCommands {
     },
 }
 
+#[derive(Subcommand)]
+enum RelayCommands {
+    /// Receive TBox items on a private address and print them as JSON lines.
+    Serve {
+        /// Private address to bind, e.g. 192.168.1.20:47815 (0.0.0.0 and public IPs are refused).
+        #[arg(long)]
+        bind: SocketAddr,
+        /// Private host written into the QR instead (10.0.2.2 for the Android emulator).
+        #[arg(long)]
+        advertise_host: Option<IpAddr>,
+        /// Directory for relayed images (default: the system temp dir + `aitools-relay`).
+        #[arg(long)]
+        scratch_dir: Option<PathBuf>,
+        /// Keep the desktop key and pins in memory only (tests).
+        #[arg(long)]
+        ephemeral: bool,
+        /// Exit after this many connections.
+        #[arg(long)]
+        max_sessions: Option<usize>,
+        /// clipboard-history LMDB dir for opt-in clip sync (SPEC-018-R11); quit the app first.
+        #[arg(long)]
+        clip_db: Option<PathBuf>,
+        /// Telemetry dir for cross-device activity records (SPEC-018-R2); no payloads are logged.
+        #[arg(long)]
+        activity_log: Option<PathBuf>,
+    },
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
     match cli.command {
@@ -165,6 +200,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             HarnessCommands::ImportDiag { zip, out, trace_id } => {
                 let count = import_diag_to_ztrace(&zip, &out, trace_id.as_deref())?;
                 println!("Imported {count} trace records -> {}", out.display());
+            }
+        },
+        Commands::Relay { action } => match action {
+            RelayCommands::Serve {
+                bind,
+                advertise_host,
+                scratch_dir,
+                ephemeral,
+                max_sessions,
+                clip_db,
+                activity_log,
+            } => {
+                let config = RelayServeConfig {
+                    advertise_host,
+                    scratch_dir: scratch_dir
+                        .unwrap_or_else(|| std::env::temp_dir().join("aitools-relay")),
+                    max_sessions,
+                    clip_db,
+                    activity_log,
+                };
+                relay_serve(bind, ephemeral, &config)?;
             }
         },
         Commands::Doctor { log_dir } => {

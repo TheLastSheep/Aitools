@@ -11,13 +11,12 @@ use chrono::{DateTime, Duration, SecondsFormat, Utc};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::VecDeque;
 use std::fmt::Write as FmtWrite;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 use thiserror::Error;
 use tracing::field::{Field, Visit};
@@ -29,6 +28,9 @@ use tracing_subscriber::registry::LookupSpan;
 use tracing_subscriber::EnvFilter;
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
+
+mod wake_writer;
+use wake_writer::{LogStorage, WakeWriter};
 
 const MAX_FILE_BYTES: u64 = 20 * 1024 * 1024; // 20 MB per JSONL file (SPEC-010-R3)
 const MAX_TOTAL_LOG_BYTES: u64 = 150 * 1024 * 1024; // 150 MB total retention cap
@@ -537,8 +539,8 @@ impl Drop for RollingJsonlWriter {
 /// Thread-safe handle to the telemetry writer, ring buffer, and log exporter.
 pub struct TelemetryHandle {
     log_dir: PathBuf,
-    writer: Mutex<RollingJsonlWriter>,
-    ring_buffer: Mutex<VecDeque<LogRecord>>,
+    storage: Arc<LogStorage>,
+    wake_writer: WakeWriter,
     redactor: Redactor,
     active_plugin_count: AtomicUsize,
 }
@@ -588,29 +590,24 @@ impl TelemetryHandle {
         self.active_plugin_count.store(count, Ordering::Relaxed);
     }
 
-    /// Flushes buffered log records to the underlying JSONL file.
+    /// Drains accepted wake records and flushes the underlying JSONL file.
     ///
     /// # Errors
     ///
-    /// Returns [`TelemetryError::Io`] if flushing the buffered writer fails.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the internal writer mutex is poisoned.
+    /// Returns [`TelemetryError`] if the writer or wake worker cannot persist records.
     pub fn flush(&self) -> Result<(), TelemetryError> {
-        let mut guard = self.writer.lock().expect("telemetry writer mutex poisoned");
-        guard.flush()
+        self.wake_writer.flush()
     }
 
-    /// Returns up to `limit` most recent [`LogRecord`] entries from the in-memory ring buffer.
+    /// Returns up to `limit` most recently appended entries from the in-memory ring buffer.
+    /// Queued wake records may not yet be present; use [`Self::query_records`] for a
+    /// flushed snapshot sorted by emission sequence.
     ///
     /// # Panics
     ///
     /// Panics if the internal ring-buffer mutex is poisoned.
     pub fn recent_records(&self, limit: usize) -> Vec<LogRecord> {
-        let guard = self.ring_buffer.lock().expect("ring buffer mutex poisoned");
-        let skip = guard.len().saturating_sub(limit);
-        guard.iter().skip(skip).cloned().collect()
+        self.storage.recent(limit)
     }
 
     /// Reads persisted JSONL files in ascending `seq` order matching `filter` (SPEC-010-R6).
@@ -619,7 +616,7 @@ impl TelemetryHandle {
     ///
     /// Returns [`TelemetryError::Io`] if reading the log directory or JSONL files fails.
     pub fn query_records(&self, filter: &ExportFilter) -> Result<Vec<LogRecord>, TelemetryError> {
-        let _ = self.flush();
+        self.flush()?;
         let mut files: Vec<PathBuf> = fs::read_dir(&self.log_dir)?
             .filter_map(Result::ok)
             .map(|e| e.path())
@@ -710,13 +707,16 @@ impl TelemetryHandle {
     ///
     /// # Errors
     ///
-    /// Returns [`TelemetryError::Io`] if the log directory or rolling JSONL file cannot be opened.
+    /// Returns [`TelemetryError::Io`] if the log directory or file cannot be opened,
+    /// or the wake persistence thread cannot be started.
     pub fn open_standalone(config: TelemetryConfig) -> Result<Arc<Self>, TelemetryError> {
         let writer = RollingJsonlWriter::open(&config.log_dir)?;
+        let storage = Arc::new(LogStorage::new(writer, RING_BUFFER_CAPACITY));
+        let wake_writer = WakeWriter::start(Arc::clone(&storage))?;
         Ok(Arc::new(Self {
             log_dir: config.log_dir,
-            writer: Mutex::new(writer),
-            ring_buffer: Mutex::new(VecDeque::with_capacity(RING_BUFFER_CAPACITY)),
+            storage,
+            wake_writer,
             redactor: Redactor::new(config.redact_clipboard),
             active_plugin_count: AtomicUsize::new(0),
         }))
@@ -733,16 +733,7 @@ impl TelemetryHandle {
     }
 
     fn record(&self, record: LogRecord) {
-        {
-            let mut ring = self.ring_buffer.lock().expect("ring buffer mutex poisoned");
-            if ring.len() >= RING_BUFFER_CAPACITY {
-                ring.pop_front();
-            }
-            ring.push_back(record.clone());
-        }
-        if let Ok(mut writer) = self.writer.lock() {
-            let _ = writer.write_record(&record);
-        }
+        let _ = self.storage.append(record);
     }
 }
 
@@ -1050,7 +1041,15 @@ where
         let budget = span_budget_us(span_name);
         let is_anomaly = budget.is_some_and(|max_us| duration_us > max_us);
 
-        if is_anomaly || budget.is_some() {
+        let wake_record = matches!(
+            span_name,
+            "wake_to_paint"
+                | "pre_focus_capture"
+                | "wake_frontmost_lookup"
+                | "wake_ax_snapshot"
+                | "wake_clipboard_text"
+        );
+        if budget.is_some() || wake_record {
             let mut fields = Map::new();
             if is_anomaly {
                 fields.insert(
@@ -1093,7 +1092,11 @@ where
                 },
                 fields,
             };
-            self.handle.record(record);
+            if wake_record {
+                self.handle.wake_writer.offer(record);
+            } else {
+                self.handle.record(record);
+            }
         }
     }
 }
@@ -1116,21 +1119,14 @@ fn level_str(level: Level) -> &'static str {
 /// [`TelemetryError::AlreadyInitialized`] if global telemetry or a `tracing` subscriber is
 /// already installed.
 pub fn init(config: TelemetryConfig) -> Result<Arc<TelemetryHandle>, TelemetryError> {
-    let writer = RollingJsonlWriter::open(&config.log_dir)?;
-    let handle = Arc::new(TelemetryHandle {
-        log_dir: config.log_dir,
-        writer: Mutex::new(writer),
-        ring_buffer: Mutex::new(VecDeque::with_capacity(RING_BUFFER_CAPACITY)),
-        redactor: Redactor::new(config.redact_clipboard),
-        active_plugin_count: AtomicUsize::new(0),
-    });
+    let env_filter = EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| EnvFilter::new(&config.default_filter));
+    let install_hook = config.install_panic_hook;
+    let handle = TelemetryHandle::open_standalone(config)?;
 
     if GLOBAL_TELEMETRY.set(Arc::clone(&handle)).is_err() {
         return Err(TelemetryError::AlreadyInitialized);
     }
-
-    let env_filter = EnvFilter::try_from_default_env()
-        .unwrap_or_else(|_| EnvFilter::new(&config.default_filter));
 
     let layer = ChronologicalJsonlLayer {
         handle: Arc::clone(&handle),
@@ -1142,7 +1138,7 @@ pub fn init(config: TelemetryConfig) -> Result<Arc<TelemetryHandle>, TelemetryEr
         .try_init()
         .map_err(|_| TelemetryError::AlreadyInitialized)?;
 
-    if config.install_panic_hook {
+    if install_hook {
         install_panic_hook();
     }
 
@@ -1180,7 +1176,7 @@ fn install_panic_hook() {
             let mut fields = Map::new();
             fields.insert("location".to_string(), Value::String(location));
 
-            telemetry.record(LogRecord {
+            telemetry.wake_writer.flush_panic(LogRecord {
                 seq: next_seq(),
                 ts: now_micros_utc(),
                 level: "FATAL".to_string(),
@@ -1195,11 +1191,13 @@ fn install_panic_hook() {
                     .scrub_str(&format!("Process panic: {payload}")),
                 fields,
             });
-            let _ = telemetry.flush();
         }
         prev_hook(panic_info);
     }));
 }
+
+#[cfg(test)]
+mod wake_write_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1207,14 +1205,7 @@ mod tests {
     use tempfile::TempDir;
 
     fn test_handle(dir: &TempDir) -> Arc<TelemetryHandle> {
-        let writer = RollingJsonlWriter::open(dir.path()).expect("open rolling writer");
-        Arc::new(TelemetryHandle {
-            log_dir: dir.path().to_path_buf(),
-            writer: Mutex::new(writer),
-            ring_buffer: Mutex::new(VecDeque::with_capacity(64)),
-            redactor: Redactor::new(true),
-            active_plugin_count: AtomicUsize::new(0),
-        })
+        TelemetryHandle::open_standalone(TelemetryConfig::new(dir.path())).unwrap()
     }
 
     #[test]

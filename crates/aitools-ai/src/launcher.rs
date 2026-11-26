@@ -5,24 +5,37 @@ use serde::{Deserialize, Serialize};
 
 pub const DETERMINISTIC_CONFIDENCE_THRESHOLD: f64 = 0.45;
 
+/// Result of synchronous keystroke evaluation before or during agent promotion (`SPEC-007-R1`, `SPEC-007-R2`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum LauncherDecision {
+    /// Deterministic fast-path hits matched the query.
     DeterministicResults {
+        /// Ranked search matches.
         matches: Vec<LauncherHit>,
+        /// Normalized top match confidence in `0.0..=1.0`.
         top_confidence: f64,
     },
+    /// Launcher promoted the query into the AI Agent flow.
     PromoteToAgent {
+        /// Trigger reason for promotion.
         reason: PromotionReason,
+        /// Normalized query passed to the agent.
         query: String,
     },
 }
 
+/// Reason a launcher query promoted from fast-path search to the AI Agent (`SPEC-007-R2`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub enum PromotionReason {
+    /// User pressed `Tab` explicitly.
     TabPressed,
+    /// Query began with `@` mention syntax.
     AtMentionPrefix,
+    /// Deterministic search confidence fell below [`DETERMINISTIC_CONFIDENCE_THRESHOLD`].
     LowDeterministicConfidence,
 }
 
@@ -72,6 +85,86 @@ pub struct LauncherHit {
 }
 
 impl LauncherHit {
+    /// Creates a new [`LauncherHit`] with required identity/scoring fields and `None` optional metadata.
+    #[must_use]
+    pub fn new(
+        feature_code: impl Into<String>,
+        plugin_id: impl Into<String>,
+        label: impl Into<String>,
+        score: i32,
+        match_type: impl Into<String>,
+    ) -> Self {
+        let plugin_id = plugin_id.into();
+        let confidence = (f64::from(score) / 100.0).clamp(0.0, 1.0);
+        Self {
+            feature_code: feature_code.into(),
+            plugin_id: plugin_id.clone(),
+            label: label.into(),
+            plugin_name: plugin_id,
+            description: String::new(),
+            icon: None,
+            kind: None,
+            score,
+            match_type: match_type.into(),
+            confidence,
+            explain: String::new(),
+            icon_is_dark: None,
+            target_path: None,
+            is_pinned: None,
+            is_recommendation_pinned: None,
+            use_count: None,
+        }
+    }
+
+    /// Sets the owning plugin or catalog display name.
+    #[must_use]
+    pub fn with_plugin_name(mut self, plugin_name: impl Into<String>) -> Self {
+        self.plugin_name = plugin_name.into();
+        self
+    }
+
+    /// Sets the secondary description text.
+    #[must_use]
+    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+        self.description = description.into();
+        self
+    }
+
+    /// Sets the optional icon URI.
+    #[must_use]
+    pub fn with_icon(mut self, icon: Option<String>) -> Self {
+        self.icon = icon;
+        self
+    }
+
+    /// Sets the optional launcher dispatch kind (`"app"`, `"plugin"`, `"list"`, `"wasm"`, `"macro"`).
+    #[must_use]
+    pub fn with_kind(mut self, kind: Option<String>) -> Self {
+        self.kind = kind;
+        self
+    }
+
+    /// Overrides the normalized confidence score in `0.0..=1.0`.
+    #[must_use]
+    pub const fn with_confidence(mut self, confidence: f64) -> Self {
+        self.confidence = confidence;
+        self
+    }
+
+    /// Sets the explanation / subtitle string.
+    #[must_use]
+    pub fn with_explain(mut self, explain: impl Into<String>) -> Self {
+        self.explain = explain.into();
+        self
+    }
+
+    /// Sets the canonical local target path for `打开文件位置`.
+    #[must_use]
+    pub fn with_target_path(mut self, target_path: Option<String>) -> Self {
+        self.target_path = target_path;
+        self
+    }
+
     /// Constructs an enriched [`LauncherHit`] using metadata retained in `index`.
     #[must_use]
     pub fn from_match_with_index(m: MatchResult, index: &FeatureSearchIndex) -> Self {
@@ -150,6 +243,29 @@ impl From<MatchResult> for LauncherHit {
 ///
 /// Returns [`aitools_core::AitoolsError::BudgetExceeded`] if searching `index` exceeds
 /// `SPEC-005` query or regex budgets.
+///
+/// # Examples
+///
+/// ```
+/// use aitools_ai::launcher::{build_index, evaluate_launcher_input, LauncherDecision};
+/// use aitools_core::{Cmd, FeatureEntry};
+///
+/// let index = build_index(&[FeatureEntry {
+///     code: "calc".into(),
+///     plugin_id: "builtin-calc".into(),
+///     plugin_name: "Calculator".into(),
+///     label: "Calculator".into(),
+///     icon: None,
+///     explain: "Evaluate math".into(),
+///     cmds: vec![Cmd::Text("calculator".into())],
+///     main_push: false,
+///     priority: 10,
+/// }])
+/// .unwrap();
+///
+/// let decision = evaluate_launcher_input(&index, "calculator", false, false).unwrap();
+/// assert!(matches!(decision, LauncherDecision::DeterministicResults { .. }));
+/// ```
 pub fn evaluate_launcher_input(
     index: &FeatureSearchIndex,
     input: &str,

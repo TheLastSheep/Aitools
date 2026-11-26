@@ -376,6 +376,46 @@ try {
   });
 } catch (_) {}
 
+// A plugin page resolves a bare path against its own origin; Node's fetch rejects it,
+// which aborts emscripten loaders such as sql.js (SPEC-015-R2b 3).
+let activePluginDir = null;
+const FETCH_MIME = {
+  '.wasm': 'application/wasm',
+  '.json': 'application/json',
+  '.js': 'text/javascript',
+  '.html': 'text/html',
+  '.txt': 'text/plain',
+};
+function localFetchPath(input) {
+  const raw = typeof input === 'string' ? input : (input instanceof URL ? input.href : null);
+  if (raw === null) return null;
+  if (/^file:/i.test(raw)) {
+    try { return require('url').fileURLToPath(raw); } catch (_) { return null; }
+  }
+  if (!/^[a-z]:[\\/]/i.test(raw) && /^[a-z][a-z0-9+.-]*:/i.test(raw)) return null;
+  if (path.isAbsolute(raw)) return raw;
+  return activePluginDir ? path.resolve(activePluginDir, raw) : null;
+}
+if (typeof global.fetch === 'function') {
+  const nativeFetch = global.fetch.bind(global);
+  global.fetch = function fetch(input, init) {
+    const local = localFetchPath(input);
+    if (local === null) return nativeFetch(input, init);
+    return new Promise((resolve, reject) => {
+      const fail = () => reject(new TypeError('fetch failed'));
+      let real;
+      try { real = fs.realpathSync(local); } catch (_) { fail(); return; }
+      const rel = activePluginDir ? path.relative(activePluginDir, real) : '..';
+      if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) { fail(); return; }
+      fs.readFile(real, (err, bytes) => {
+        if (err) { fail(); return; }
+        const type = FETCH_MIME[path.extname(real).toLowerCase()] || 'application/octet-stream';
+        resolve(new Response(bytes, { status: 200, headers: { 'Content-Type': type } }));
+      });
+    });
+  };
+}
+
 global.localStorage = createStoragePolyfill();
 global.sessionStorage = createStoragePolyfill();
 global.matchMedia = (q) => ({
@@ -736,7 +776,7 @@ function collectExportFeatures() {
   return out;
 }
 
-function callbackSetList(items) {
+function sendListPush(dispatch, items) {
   const rawList = Array.isArray(items) ? items : [];
   const normalized = rawList.map((item) => {
     const obj = item && typeof item === 'object' ? item : { title: String(item == null ? '' : item) };
@@ -747,8 +787,14 @@ function callbackSetList(items) {
       payload: obj.payload !== undefined ? obj.payload : obj,
     };
   });
-  syncHostCall('callbackSetList', { items: normalized });
+  syncHostCall('callbackSetList', { items: normalized, dispatch });
   return true;
+}
+
+// One callback per dispatch so the host can attribute late pushes (SPEC-004-R2b).
+function callbackSetListFor(dispatch) {
+  const tag = dispatch == null ? null : String(dispatch);
+  return (items) => sendListPush(tag, items);
 }
 
 async function handleRequest(method, params) {
@@ -764,6 +810,7 @@ async function handleRequest(method, params) {
       if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) {
         throw new Error(`preload path escapes plugin directory: ${rawPreload}`);
       }
+      activePluginDir = pluginDir;
 
       const encodedId = encodeURIComponent(pluginId);
       locStub.href = `aitools-plugin://${encodedId}/index.html`;
@@ -799,7 +846,7 @@ async function handleRequest(method, params) {
       const action = p.action && typeof p.action === 'object' ? p.action : { code: featureCode };
       const entry = findFeatureEntry(featureCode);
       if (entry && entry.args && typeof entry.args.enter === 'function') {
-        const res = await entry.args.enter(action, callbackSetList);
+        const res = await entry.args.enter(action, callbackSetListFor(p.dispatch));
         return { handled: true, mode: String(entry.mode || 'list'), result: res === undefined ? null : res };
       }
       const lc = global.__aitools_lifecycle__ || {};
@@ -824,7 +871,7 @@ async function handleRequest(method, params) {
       const query = String(p.query == null ? '' : p.query);
       const entry = findFeatureEntry(featureCode);
       if (entry && entry.args && typeof entry.args.search === 'function') {
-        const res = await entry.args.search(action, query, callbackSetList);
+        const res = await entry.args.search(action, query, callbackSetListFor(p.dispatch));
         return { handled: true, result: res === undefined ? null : res };
       }
       const lc = global.__aitools_lifecycle__ || {};
@@ -844,7 +891,7 @@ async function handleRequest(method, params) {
         : rawItem;
       const entry = findFeatureEntry(featureCode);
       if (entry && entry.args && typeof entry.args.select === 'function') {
-        const res = await entry.args.select(action, itemData, callbackSetList);
+        const res = await entry.args.select(action, itemData, callbackSetListFor(p.dispatch));
         return { handled: true, result: res === undefined ? null : res };
       }
       const lc = global.__aitools_lifecycle__ || {};
@@ -864,6 +911,20 @@ async function handleRequest(method, params) {
         return res === undefined ? [] : res;
       }
       return [];
+    }
+
+    case 'main_push_select': {
+      // Upstream calls selectCallback synchronously; only a literal `true` enters.
+      const lc = global.__aitools_lifecycle__ || {};
+      const cb = lc.mainPush && lc.mainPush.selectCb;
+      if (typeof cb !== 'function') return false;
+      try {
+        const res = cb(p.selectData && typeof p.selectData === 'object' ? p.selectData : {});
+        if (res && typeof res.then === 'function') res.then(undefined, () => {});
+        return res === true;
+      } catch (_) {
+        return false;
+      }
     }
 
     case 'invoke_window_prop': {

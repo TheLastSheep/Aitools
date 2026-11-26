@@ -8,7 +8,9 @@ use std::{
 use serde::{Deserialize, Serialize};
 
 use super::index::IndexedCmd;
-use super::{get_or_compile_regex, FeatureSearchIndex, MatchResult, SCORE_FILES, SCORE_IMG};
+use super::{
+    media_regex::file_expression, FeatureSearchIndex, MatchResult, SCORE_FILES, SCORE_IMG,
+};
 use crate::models::CmdTyped;
 
 pub const MAX_MEDIA_FILES: usize = 1000;
@@ -41,33 +43,6 @@ pub(super) enum NamePattern {
     Literal(String),
 }
 
-fn parse_file_literal(pattern: &str) -> Option<(&str, &str)> {
-    let (body, flags) = pattern.strip_prefix('/')?.rsplit_once('/')?;
-    if body.is_empty()
-        || body
-            .chars()
-            .any(|c| matches!(c, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
-    {
-        return None;
-    }
-    let mut seen = 0u8;
-    for flag in flags.chars() {
-        let bit = match flag {
-            'g' => 1,
-            'i' => 2,
-            'm' => 4,
-            'u' => 8,
-            'y' => 16,
-            _ => return None,
-        };
-        if seen & bit != 0 {
-            return None;
-        }
-        seen |= bit;
-    }
-    Some((body, flags))
-}
-
 pub(super) fn indexed_rule(
     typed: &CmdTyped,
     cache: &mut HashMap<RuleKey, Arc<FilesRule>>,
@@ -88,22 +63,13 @@ pub(super) fn indexed_rule(
             Arc::new(FilesRule {
                 file_type: key.0,
                 extensions: key.1,
-                pattern: key.2.filter(|p| !p.is_empty()).map(|p| {
-                    let compiled = parse_file_literal(&p).and_then(|_| get_or_compile_regex(&p));
-                    match compiled {
-                        Some(compiled) => {
-                            let flags = p.rsplit_once('/').map_or("", |(_, flags)| flags);
-                            let modifiers =
-                                [('i', flags.contains('i')), ('m', flags.contains('m'))]
-                                    .into_iter()
-                                    .filter_map(|(flag, on)| on.then_some(flag))
-                                    .collect::<String>();
-                            let expression = format!("(?{modifiers}:{})", compiled.as_str());
-                            NamePattern::Regex { expression }
-                        }
+                pattern: key
+                    .2
+                    .filter(|p| !p.is_empty())
+                    .map(|p| match file_expression(&p) {
+                        Some(expression) => NamePattern::Regex { expression },
                         None => NamePattern::Literal(p),
-                    }
-                }),
+                    }),
             })
         })
         .clone()

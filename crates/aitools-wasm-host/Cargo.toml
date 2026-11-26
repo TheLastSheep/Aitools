@@ -10,3 +10,8 @@ aitools-telemetry = { path = "../aitools-telemetry" }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 wasmtime = { workspace = true }
+
+[dev-dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = "0.10"

@@ -6,6 +6,7 @@
 pub mod callback_proxy;
 pub mod lazy_worker;
 pub mod node_runtime;
+mod quickjs_fetch;
 pub mod rust_node_compat;
 pub mod shim;
 
@@ -15,7 +16,7 @@ pub use callback_proxy::{
 };
 pub use lazy_worker::{JsBridgeHost, PluginActivationState};
 pub use node_runtime::{
-    resolve_node_binary, ExportedFeatureInfo, ExportedWindowProp, HostBridgeHandler,
+    resolve_node_binary, ExportedFeatureInfo, ExportedWindowProp, HostBridgeHandler, ListCall,
     NodePreloadRuntime, NodeRuntimeConfig, NoopHostBridgeHandler, PreloadLoadInfo,
 };
 pub use rust_node_compat::{

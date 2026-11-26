@@ -50,7 +50,7 @@ pub(super) fn expression(pattern: &str, context: TextContext) -> Option<Effectiv
             unicode: context == TextContext::FixedText && flags.contains('u'),
         });
     }
-    let body = super::typed_text_digits::normalize(
+    let body = super::js_regex_digits::normalize(
         body,
         context == TextContext::FixedText && flags.contains('u'),
     )?;

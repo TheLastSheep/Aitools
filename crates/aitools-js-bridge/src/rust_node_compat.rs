@@ -25,7 +25,7 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::node_runtime::{
-    dispatch_host_rpc, ExportedWindowProp, HostBridgeHandler, NodePreloadRuntime,
+    dispatch_host_rpc, ExportedWindowProp, HostBridgeHandler, ListCall, NodePreloadRuntime,
     NodeRuntimeConfig, PreloadLoadInfo,
 };
 use crate::shim::TRIPLE_GLOBAL_SHIM_JS;
@@ -353,6 +353,7 @@ fn run_quickjs_worker(
             ctx.eval::<(), _>(RUST_NODE_COMPAT_BOOTSTRAP_JS)
                 .map_err(|e| JsBridgeError::QuickJs(format!("bootstrap eval error: {e}")))?;
 
+            crate::quickjs_fetch::install(&ctx, plugin_id, capabilities, Arc::clone(&handler))?;
             let pid_lit = serde_json::to_string(plugin_id)?;
             ctx.eval::<(), _>(format!("globalThis.__AITOOLS_PLUGIN_ID__ = {pid_lit};"))
                 .map_err(|e| JsBridgeError::QuickJs(e.to_string()))?;
@@ -526,7 +527,7 @@ fn execute_quickjs_call(
     }
 }
 
-fn handle_host_bridge_op(
+pub(super) fn handle_host_bridge_op(
     op: &str,
     payload_json: &str,
     plugin_id: &str,
@@ -2188,6 +2189,30 @@ impl PreloadRuntime {
         )
     }
 
+    /// Dispatches a list-mode callback whose `callbackSetList` pushes carry `dispatch` (`SPEC-004-R2b`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no preload runtime is loaded, execution throws, or the call times out.
+    pub fn list_call(
+        &self,
+        call: ListCall<'_>,
+        feature_code: &str,
+        action: &Value,
+        dispatch: &str,
+    ) -> Result<Value> {
+        self.dispatch_with_fallback(
+            |qjs| {
+                qjs.call(
+                    call.method(),
+                    call.params(feature_code, action, dispatch),
+                    DEFAULT_CALL_TIMEOUT,
+                )
+            },
+            |node| node.list_call(call, feature_code, action, dispatch),
+        )
+    }
+
     /// Dispatches `onMainPush` callbacks registered by the plugin.
     ///
     /// # Errors
@@ -2203,6 +2228,24 @@ impl PreloadRuntime {
                 )
             },
             |node| node.main_push(feature_code, action),
+        )
+    }
+
+    /// Calls only the `onMainPush` select callback; `true` means enter the plugin (`SPEC-015-R8`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no preload runtime is loaded or the call times out.
+    pub fn main_push_select(&self, select_data: &Value) -> Result<Value> {
+        self.dispatch_with_fallback(
+            |qjs| {
+                qjs.call(
+                    "main_push_select",
+                    json!({ "selectData": select_data }),
+                    DEFAULT_CALL_TIMEOUT,
+                )
+            },
+            |node| node.main_push_select(select_data),
         )
     }
 

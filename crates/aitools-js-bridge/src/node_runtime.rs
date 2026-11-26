@@ -8,7 +8,7 @@ use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -21,6 +21,10 @@ use crate::{JsBridgeError, Result};
 
 const NODE_PRELOAD_RUNNER_CJS: &str = include_str!("node_preload_runner.cjs");
 
+#[path = "node_teardown.rs"]
+mod teardown;
+use teardown::terminate_active_child;
+
 /// Default maximum wait for Node.js process spawn and readiness handshake.
 const DEFAULT_STARTUP_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -29,6 +33,8 @@ const DEFAULT_CALL_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Brief grace window before `kill()` during `shutdown` / `Drop` teardown.
 const SHUTDOWN_GRACE_TIMEOUT: Duration = Duration::from_millis(300);
+/// Longest teardown waits for the stdout/stderr readers before detaching them (`SPEC-015-R2c`).
+const READER_JOIN_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// Configuration for [`NodePreloadRuntime`] binary discovery and execution timeouts (`SPEC-015-R2`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -110,6 +116,39 @@ pub struct PreloadLoadInfo {
     pub has_on_plugin_out: bool,
 }
 
+/// One list-mode feature callback dispatch (`SPEC-004-R2b`).
+#[derive(Debug, Clone, Copy)]
+pub enum ListCall<'a> {
+    /// `args.enter(action, callbackSetList)`.
+    Enter,
+    /// `args.search(action, query, callbackSetList)`.
+    Search(&'a str),
+    /// `args.select(action, item, callbackSetList)`.
+    Select(&'a Value),
+}
+
+impl ListCall<'_> {
+    pub(crate) fn method(self) -> &'static str {
+        match self {
+            Self::Enter => "enter",
+            Self::Search(_) => "search",
+            Self::Select(_) => "select",
+        }
+    }
+
+    /// Request parameters; `dispatch` tags this call's `callbackSetList` pushes.
+    pub(crate) fn params(self, feature_code: &str, action: &Value, dispatch: &str) -> Value {
+        let mut params =
+            json!({ "featureCode": feature_code, "action": action, "dispatch": dispatch });
+        match self {
+            Self::Enter => {}
+            Self::Search(query) => params["query"] = json!(query),
+            Self::Select(item) => params["item"] = item.clone(),
+        }
+        params
+    }
+}
+
 /// Bidirectional host capability handler invoked by [`NodePreloadRuntime`] over NDJSON stdio (`SPEC-015-R3`).
 pub trait HostBridgeHandler: Send + Sync + 'static {
     /// Streams list-mode items pushed via `callbackSetList(items)`.
@@ -120,6 +159,22 @@ pub trait HostBridgeHandler: Send + Sync + 'static {
     fn callback_set_list(&self, plugin_id: &str, items: Vec<ListItem>) -> Result<()> {
         let _ = (plugin_id, items);
         Ok(())
+    }
+
+    /// Streams a `callbackSetList(items)` push with the tag of the [`ListCall`] that
+    /// created the callback, or `None` for untagged calls (`SPEC-004-R2b`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the host fails to forward or record the list items.
+    fn callback_set_list_for(
+        &self,
+        plugin_id: &str,
+        dispatch: Option<&str>,
+        items: Vec<ListItem>,
+    ) -> Result<()> {
+        let _ = dispatch;
+        self.callback_set_list(plugin_id, items)
     }
 
     /// Handles `db/*` operations (`db/get`, `db/put`, `db/remove`, `db/allDocs`, `db/bulkDocs`,
@@ -383,6 +438,8 @@ struct ActiveChild {
     alive: Arc<AtomicBool>,
     stdout_thread: Mutex<Option<JoinHandle<()>>>,
     stderr_thread: Mutex<Option<JoinHandle<()>>>,
+    /// The stdout reader; host callbacks run on it, so it can never wait for a reply (`SPEC-015-R2c`).
+    reader_thread: thread::ThreadId,
     _runner_script: NamedTempFile,
 }
 
@@ -569,6 +626,7 @@ impl NodePreloadRuntime {
                 })?
         };
 
+        let reader_thread = stdout_thread.thread().id();
         let active_child = Arc::new(ActiveChild {
             plugin_id: plugin_id.to_string(),
             stdin: stdin_arc,
@@ -579,6 +637,7 @@ impl NodePreloadRuntime {
             alive,
             stdout_thread: Mutex::new(Some(stdout_thread)),
             stderr_thread: Mutex::new(Some(stderr_thread)),
+            reader_thread,
             _runner_script: runner_script,
         });
 
@@ -677,6 +736,21 @@ impl NodePreloadRuntime {
         )
     }
 
+    /// Dispatches a list-mode callback whose `callbackSetList` pushes carry `dispatch` (`SPEC-004-R2b`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no preload child is active, the JS call throws, or the call times out.
+    pub fn list_call(
+        &self,
+        call: ListCall<'_>,
+        feature_code: &str,
+        action: &Value,
+        dispatch: &str,
+    ) -> Result<Value> {
+        self.call_method(call.method(), call.params(feature_code, action, dispatch))
+    }
+
     /// Dispatches `onMainPush` callbacks for the loaded plugin.
     ///
     /// # Errors
@@ -690,6 +764,15 @@ impl NodePreloadRuntime {
                 "action": action,
             }),
         )
+    }
+
+    /// Calls only the `onMainPush` select callback; `true` means enter the plugin (`SPEC-015-R8`).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no preload child is active or the call times out.
+    pub fn main_push_select(&self, select_data: &Value) -> Result<Value> {
+        self.call_method("main_push_select", json!({ "selectData": select_data }))
     }
 
     /// Invokes a function or reads a property exposed on `window.<prop_path>` by `preload.js` (`SPEC-015-R3`).
@@ -792,11 +875,27 @@ fn call_on_child(
     params: Value,
     timeout: Duration,
 ) -> Result<Value> {
+    if thread::current().id() == child_arc.reader_thread {
+        return Err(JsBridgeError::NodeRuntime(format!(
+            "node preload '{method}' for '{}' was called from its own protocol reader \
+             (re-entrant host callback); refusing instead of waiting for a reply it would read",
+            child_arc.plugin_id
+        )));
+    }
     let _call_guard = child_arc
         .call_lock
         .lock()
         .map_err(|_| JsBridgeError::NodeRuntime("node preload call lock poisoned".into()))?;
+    request_on_child(child_arc, method, params, timeout)
+}
 
+/// Sends one request frame and waits for its reply; callers decide whether `call_lock` is held.
+fn request_on_child(
+    child_arc: &ActiveChild,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+) -> Result<Value> {
     if !child_arc.alive.load(Ordering::Acquire) {
         return Err(JsBridgeError::NodeRuntime(format!(
             "node preload for '{}' is no longer alive",
@@ -862,47 +961,6 @@ fn write_stdin_frame(stdin: &Mutex<Option<ChildStdin>>, frame: &Value) -> Result
     pipe.write_all(&bytes)?;
     pipe.flush()?;
     Ok(())
-}
-
-fn terminate_active_child(child_arc: &ActiveChild) {
-    if child_arc.alive.load(Ordering::Acquire) {
-        let _ = call_on_child(child_arc, "shutdown", json!({}), SHUTDOWN_GRACE_TIMEOUT);
-    }
-    child_arc.alive.store(false, Ordering::Release);
-
-    if let Ok(mut stdin_guard) = child_arc.stdin.lock() {
-        drop(stdin_guard.take());
-    }
-
-    if let Ok(mut proc_guard) = child_arc.child.lock() {
-        let deadline = Instant::now() + SHUTDOWN_GRACE_TIMEOUT;
-        let mut exited = false;
-        while Instant::now() < deadline {
-            match proc_guard.try_wait() {
-                Ok(Some(_)) => {
-                    exited = true;
-                    break;
-                }
-                Ok(None) => thread::sleep(Duration::from_millis(20)),
-                Err(_) => break,
-            }
-        }
-        if !exited {
-            let _ = proc_guard.kill();
-            let _ = proc_guard.wait();
-        }
-    }
-
-    if let Ok(mut guard) = child_arc.stdout_thread.lock() {
-        if let Some(handle) = guard.take() {
-            let _ = handle.join();
-        }
-    }
-    if let Ok(mut guard) = child_arc.stderr_thread.lock() {
-        if let Some(handle) = guard.take() {
-            let _ = handle.join();
-        }
-    }
 }
 
 fn drain_stderr(stderr: ChildStderr, plugin_id: &str) {
@@ -1042,7 +1100,8 @@ pub(crate) fn dispatch_host_rpc(
             .cloned()
             .unwrap_or(Value::Array(vec![]));
         let items: Vec<ListItem> = serde_json::from_value(raw_items)?;
-        handler.callback_set_list(plugin_id, items)?;
+        let dispatch = payload.get("dispatch").and_then(Value::as_str);
+        handler.callback_set_list_for(plugin_id, dispatch, items)?;
         return Ok(Value::Bool(true));
     }
     if op.starts_with("notification/") {

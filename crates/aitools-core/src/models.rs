@@ -7,6 +7,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64_STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::targets::PluginTarget;
 use crate::{AitoolsError, Result};
 
 /// Three-tier runtime classification (`SPEC-008`).
@@ -62,6 +63,12 @@ pub struct ManifestV2 {
     pub features: Vec<Feature>,
     #[serde(default)]
     pub ai_quotas: Option<PluginAiQuotas>,
+    /// Delivery surfaces; defaults to desktop only (`SPEC-003-R4`).
+    #[serde(default = "crate::targets::default_targets")]
+    pub targets: Vec<PluginTarget>,
+    /// Host-compiled TBox tool id, required iff `targets` contains mobile (`SPEC-003-R4`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mobile_entry: Option<String>,
 }
 
 fn default_skill_file() -> String {
@@ -74,7 +81,8 @@ impl ManifestV2 {
     /// # Errors
     ///
     /// Returns [`AitoolsError::Manifest`] if required fields (`id`, `name`, `version`) are empty,
-    /// `legacy-compat` is declared on a v2 manifest, or runtime-specific entry fields are missing.
+    /// `legacy-compat` is declared on a v2 manifest, runtime-specific entry fields are missing,
+    /// or `targets` / `mobile_entry` violate `SPEC-003-R4`.
     pub fn validate(&self) -> Result<()> {
         if self.id.trim().is_empty() {
             return Err(AitoolsError::Manifest("id must not be empty".into()));
@@ -123,7 +131,7 @@ impl ManifestV2 {
             }
             PluginRuntimeTier::RustNative => {}
         }
-        Ok(())
+        crate::targets::validate_targets(&self.targets, self.mobile_entry.as_deref())
     }
 }
 
@@ -805,6 +813,15 @@ pub fn platform_matches(platforms: &[String], current_platform: &str) -> bool {
 ///
 /// Returns [`AitoolsError::Manifest`] if the byte sequence has odd UTF-16 byte length or invalid
 /// UTF-8 / UTF-16 encoding.
+///
+/// # Examples
+///
+/// ```
+/// use aitools_core::decode_manifest_bytes;
+///
+/// let decoded = decode_manifest_bytes(b"\xFF\xFE{\x00}\x00").unwrap();
+/// assert_eq!(decoded, "{}");
+/// ```
 pub fn decode_manifest_bytes(bytes: &[u8]) -> Result<String> {
     if let Some(rest) = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]) {
         return String::from_utf8(rest.to_vec())
@@ -901,7 +918,7 @@ pub fn resolve_plugin_icon(plugin_dir: &Path, raw: Option<&str>) -> Option<Strin
 
     let target_canon = resolve_plugin_icon_path(plugin_dir, Some(trimmed))?;
     let meta = std::fs::metadata(&target_canon).ok()?;
-    if meta.len() == 0 || meta.len() as usize > MAX_PLUGIN_ICON_BYTES {
+    if meta.len() == 0 || meta.len() > MAX_PLUGIN_ICON_BYTES as u64 {
         return None;
     }
     let bytes = std::fs::read(&target_canon).ok()?;
@@ -932,7 +949,7 @@ pub fn resolve_plugin_icon(plugin_dir: &Path, raw: Option<&str>) -> Option<Strin
 /// Returns [`AitoolsError::Io`] if reading files fails, [`AitoolsError::Json`] if JSON parsing
 /// fails, or [`AitoolsError::Manifest`] if no manifest exists, decoding fails, or validation fails.
 pub fn load_plugin_dir(plugin_dir: &Path) -> Result<LoadedPlugin> {
-    let root_dir = std::fs::canonicalize(plugin_dir).unwrap_or_else(|_| plugin_dir.to_path_buf());
+    let root_dir = std::fs::canonicalize(plugin_dir)?;
     let v2_path = root_dir.join("aitools.manifest.json");
     if v2_path.is_file() {
         let raw = decode_manifest_bytes(&std::fs::read(&v2_path)?)?;
@@ -1315,38 +1332,57 @@ mod tests {
     use super::*;
 
     #[test]
-    fn decode_manifest_bytes_handles_utf16_le_be_and_rejects_odd_lengths() {
-        let sample = "{\"name\":\"工具箱\"}";
-        let utf16_units: Vec<u16> = sample.encode_utf16().collect();
+    fn decode_manifest_bytes_table_and_error_variants() {
+        // Hardcoded byte fixtures (UTF-8, UTF-8 BOM, UTF-16LE BOM, UTF-16BE BOM)
+        let ok_cases: &[(&str, &[u8], &str)] = &[
+            ("empty utf-8", b"", ""),
+            (
+                "plain utf-8",
+                r#"{"name":"工具箱"}"#.as_bytes(),
+                r#"{"name":"工具箱"}"#,
+            ),
+            ("utf-8 bom", b"\xEF\xBB\xBF{\"ok\":true}", r#"{"ok":true}"#),
+            (
+                "utf-16le bom golden",
+                &[
+                    0xFF, 0xFE, b'{', 0x00, b'"', 0x00, b'k', 0x00, b'"', 0x00, b':', 0x00, 0xE5,
+                    0x5D, b'}', 0x00,
+                ],
+                "{\"k\":\u{5DE5}}",
+            ),
+            (
+                "utf-16be bom golden",
+                &[
+                    0xFE, 0xFF, 0x00, b'{', 0x00, b'"', 0x00, b'k', 0x00, b'"', 0x00, b':', 0x5D,
+                    0xE5, 0x00, b'}',
+                ],
+                "{\"k\":\u{5DE5}}",
+            ),
+        ];
 
-        let mut le_bytes = vec![0xFF, 0xFE];
-        for unit in &utf16_units {
-            le_bytes.extend_from_slice(&unit.to_le_bytes());
+        for (case, raw, expected) in ok_cases {
+            let decoded =
+                decode_manifest_bytes(raw).unwrap_or_else(|e| panic!("case '{case}' failed: {e}"));
+            assert_eq!(decoded, *expected, "mismatch for case '{case}'");
         }
-        assert_eq!(decode_manifest_bytes(&le_bytes).unwrap(), sample);
 
-        let mut be_bytes = vec![0xFE, 0xFF];
-        for unit in &utf16_units {
-            be_bytes.extend_from_slice(&unit.to_be_bytes());
+        // Reject odd UTF-16 lengths, lone surrogates, and invalid UTF-8 with AitoolsError::Manifest
+        let invalid_cases: &[(&str, &[u8])] = &[
+            ("odd utf-16le", &[0xFF, 0xFE, b'{', 0x00, b'}']),
+            ("odd utf-16be", &[0xFE, 0xFF, 0x00, b'{', b'}']),
+            ("utf-16le lone high surrogate", &[0xFF, 0xFE, 0x00, 0xD8]),
+            ("utf-16be lone low surrogate", &[0xFE, 0xFF, 0xDC, 0x00]),
+            ("invalid utf-8", &[0xFF, 0x00, 0xFE]),
+            ("invalid utf-8 after bom", &[0xEF, 0xBB, 0xBF, 0x80]),
+        ];
+
+        for (case, raw) in invalid_cases {
+            let err = decode_manifest_bytes(raw)
+                .expect_err(&format!("case '{case}' must fail with Manifest error"));
+            assert!(
+                matches!(err, AitoolsError::Manifest(_)),
+                "case '{case}' returned wrong error variant: {err:?}"
+            );
         }
-        assert_eq!(decode_manifest_bytes(&be_bytes).unwrap(), sample);
-
-        let odd_le = [0xFF, 0xFE, b'{', 0x00, b'}'];
-        let le_err = decode_manifest_bytes(&odd_le).unwrap_err();
-        assert!(
-            le_err
-                .to_string()
-                .contains("invalid UTF-16LE manifest length"),
-            "unexpected LE error: {le_err}"
-        );
-
-        let odd_be = [0xFE, 0xFF, 0x00, b'{', b'}'];
-        let be_err = decode_manifest_bytes(&odd_be).unwrap_err();
-        assert!(
-            be_err
-                .to_string()
-                .contains("invalid UTF-16BE manifest length"),
-            "unexpected BE error: {be_err}"
-        );
     }
 }

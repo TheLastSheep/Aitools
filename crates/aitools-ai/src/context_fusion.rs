@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+mod json_validation;
+
 /// Classified payload signature inferred from ambient desktop context.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -75,10 +77,7 @@ impl ContextEnvelope {
             };
         };
 
-        if ((text.starts_with('{') && text.ends_with('}'))
-            || (text.starts_with('[') && text.ends_with(']')))
-            && serde_json::from_str::<serde_json::Value>(text).is_ok()
-        {
+        if json_validation::is_json_container(text) {
             return ContentSignature::Json;
         }
         if text.starts_with("http://") || text.starts_with("https://") {
