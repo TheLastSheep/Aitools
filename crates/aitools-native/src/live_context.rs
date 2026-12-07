@@ -393,10 +393,48 @@ mod tests {
 
     #[test]
     fn spec_010_r1a_records_unbudgeted_wake_phases_without_content() {
+        const CHILD: &str = "AITOOLS_NATIVE_WAKE_PHASE_TEST_CHILD";
+        const FILTER: &str = "info,aitools_native::live_context=trace";
+        const TEST: &str =
+            "live_context::tests::spec_010_r1a_records_unbudgeted_wake_phases_without_content";
+        if std::env::var_os(CHILD).is_none() {
+            // Isolate this TRACE opt-in contract from the caller's RUST_LOG and
+            // other tests' subscriber state without changing their environment.
+            let capture = tempfile::NamedTempFile::new().unwrap();
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", TEST, "--nocapture"])
+                .env(CHILD, "r1a")
+                .env("RUST_LOG", FILTER)
+                .stdout(capture.as_file().try_clone().unwrap())
+                .stderr(capture.as_file().try_clone().unwrap())
+                .spawn()
+                .unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let status = loop {
+                if let Some(status) = child.try_wait().unwrap() {
+                    break status;
+                }
+                if std::time::Instant::now() >= deadline {
+                    child.kill().unwrap();
+                    child.wait().unwrap();
+                    panic!("isolated wake-phase test exceeded 10 seconds");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            };
+            assert!(capture.as_file().metadata().unwrap().len() <= 64 * 1024);
+            let output = std::fs::read_to_string(capture.path()).unwrap();
+            assert!(
+                status.success(),
+                "isolated wake-phase test failed: {output}"
+            );
+            assert!(output.contains("test result: ok. 1 passed;"), "{output}");
+            return;
+        }
+        assert_eq!(std::env::var(CHILD).unwrap(), "r1a");
         let logs = tempfile::tempdir().unwrap();
         let mut config = aitools_telemetry::TelemetryConfig::new(logs.path());
         config.install_panic_hook = false;
-        config.default_filter = "info,aitools_native::live_context=trace".into();
+        config.default_filter = FILTER.into();
         let telemetry = aitools_telemetry::init(config).unwrap();
         let trace_id = "spec-016-r3a-wake";
         let clipboard = MemoryClipboard::with_text("never log this fixture clipboard value");

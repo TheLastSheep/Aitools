@@ -5,6 +5,10 @@
 
 pub mod app_catalog;
 pub mod context;
+/// Real display metrics and coordinate conversions (`SPEC-015-R6f`).
+pub mod display;
+/// Real system file icons (`SPEC-015-R6g`).
+pub mod file_icon;
 pub mod hotkey;
 pub mod icon_analysis;
 pub mod launcher_focus;

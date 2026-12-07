@@ -56,10 +56,25 @@ pub(crate) fn validate_image_bytes(bytes: &[u8], format: ImageFormat) -> Result<
 
 #[cfg(test)]
 mod tests {
-    use super::{validate_pasted_image, STANDARD};
+    use super::{validate_pasted_image, MAX_BYTES, MAX_PIXELS, MAX_SIDE, STANDARD};
     use base64::Engine;
     use image::{DynamicImage, ImageFormat};
     use std::io::Cursor;
+
+    #[test]
+    fn spec_017_r3c_preview_limits_match_host() {
+        let preview =
+            include_str!("../../../packages/renderer-svelte/src/lib/launcherImagePreview.ts");
+        let image = include_str!("../../../packages/renderer-svelte/src/lib/launcherImage.ts");
+
+        let preview_limits = preview.replace('_', "");
+        assert!(preview_limits.contains(&format!("const MAXSIDE = {MAX_SIDE};")));
+        assert!(preview_limits.contains(&format!("const MAXPIXELS = {MAX_PIXELS};")));
+        assert!(image.contains(&format!(
+            "const MAX_IMAGE_BYTES = {} * 1024 * 1024;",
+            MAX_BYTES / (1024 * 1024)
+        )));
+    }
 
     #[test]
     fn spec_016_r2c_rejects_invalid_or_oversized_images() {
