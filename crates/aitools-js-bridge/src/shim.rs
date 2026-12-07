@@ -728,26 +728,27 @@ pub const TRIPLE_GLOBAL_SHIM_JS: &str = r#"(function() {
             },
             setExpendHeight: setExpendHeightImpl,
             setExpandHeight: setExpendHeightImpl,
+            getWindowType() {
+                return syncCall('window/getWindowType', {});
+            },
+            // The host has no find-in-page capability. Surface that explicitly instead of swallowing the
+            // host error into `false`, which would read as "nothing was found".
             findInPage(text, options) {
-                if (!canSyncCall()) return false;
-                try {
-                    return syncCall('window/findInPage', {
-                        text: text == null ? '' : String(text),
-                        options: options && typeof options === 'object' ? options : {},
-                    });
-                } catch (_) {
-                    return false;
+                if (!canSyncCall()) {
+                    throw new Error('findInPage is not supported by this host: no sync transport is available');
                 }
+                return syncCall('window/findInPage', {
+                    text: text == null ? '' : String(text),
+                    options: options && typeof options === 'object' ? options : {},
+                });
             },
             stopFindInPage(action) {
-                if (!canSyncCall()) return false;
-                try {
-                    return syncCall('window/stopFindInPage', {
-                        action: action == null ? 'clearSelection' : String(action),
-                    });
-                } catch (_) {
-                    return false;
+                if (!canSyncCall()) {
+                    throw new Error('stopFindInPage is not supported by this host: no sync transport is available');
                 }
+                return syncCall('window/stopFindInPage', {
+                    action: action == null ? 'clearSelection' : String(action),
+                });
             },
 
             // Clipboard helpers
@@ -791,6 +792,11 @@ pub const TRIPLE_GLOBAL_SHIM_JS: &str = r#"(function() {
             },
             getFileIcon(filePath) {
                 return syncCall('system/getFileIcon', { path: filePath == null ? '' : String(filePath) });
+            },
+            // SPEC-015-R6d: uTools 8.0 also exposes an async icon getter; it must resolve with
+            // exactly what getFileIcon returns and reject (not throw) when the host fails.
+            getFileIconAsync(filePath) {
+                return Promise.resolve().then(() => syncCall('system/getFileIcon', { path: filePath == null ? '' : String(filePath) }));
             },
             getAppName() {
                 return syncOrFallback('system/getAppName', {}, () => 'aitools');
@@ -899,6 +905,9 @@ pub const TRIPLE_GLOBAL_SHIM_JS: &str = r#"(function() {
             getDisplayNearestPoint(point) {
                 return syncCall('display/getDisplayNearestPoint', point && typeof point === 'object' ? point : { x: 0, y: 0 });
             },
+            getDisplayMatching(rect) {
+                return syncCall('display/getDisplayMatching', rect && typeof rect === 'object' ? rect : { x: 0, y: 0, width: 0, height: 0 });
+            },
             getCursorScreenPoint() {
                 return syncCall('display/getCursorScreenPoint', {});
             },
@@ -907,6 +916,12 @@ pub const TRIPLE_GLOBAL_SHIM_JS: &str = r#"(function() {
             },
             screenToDipPoint(point) {
                 return syncCall('display/screenToDipPoint', point && typeof point === 'object' ? point : { x: 0, y: 0 });
+            },
+            dipToScreenRect(rect) {
+                return syncCall('display/dipToScreenRect', rect && typeof rect === 'object' ? rect : { x: 0, y: 0, width: 0, height: 0 });
+            },
+            screenToDipRect(rect) {
+                return syncCall('display/screenToDipRect', rect && typeof rect === 'object' ? rect : { x: 0, y: 0, width: 0, height: 0 });
             },
 
             // Dynamic features

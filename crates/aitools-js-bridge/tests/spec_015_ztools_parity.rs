@@ -1109,9 +1109,12 @@ globalThis.XMLHttpRequest = class MockFullXHR {{
       case 'display/getPrimaryDisplay': data = {{ id: 1, scaleFactor: 2 }}; break;
       case 'display/getAllDisplays': data = [{{ id: 1, scaleFactor: 2 }}]; break;
       case 'display/getDisplayNearestPoint': data = {{ id: 1 }}; break;
+      case 'display/getDisplayMatching': data = {{ id: 2 }}; break;
       case 'display/getCursorScreenPoint': data = {{ x: 100, y: 200 }}; break;
       case 'display/dipToScreenPoint': data = {{ x: payload.x * 2, y: payload.y * 2 }}; break;
       case 'display/screenToDipPoint': data = {{ x: payload.x / 2, y: payload.y / 2 }}; break;
+      case 'display/dipToScreenRect': data = {{ x: payload.x * 2, y: payload.y * 2, width: payload.width * 2, height: payload.height * 2 }}; break;
+      case 'display/screenToDipRect': data = {{ x: payload.x / 2, y: payload.y / 2, width: payload.width / 2, height: payload.height / 2 }}; break;
       case 'features/getFeatures': data = [{{ code: 'f1' }}]; break;
       case 'ai/chat': data = {{ role: 'assistant', content: 'AI reply', chunks: [{{ content: 'AI ' }}, {{ content: 'reply' }}] }}; break;
       case 'ai/allModels': data = [{{ id: 'balanced', label: 'Balanced' }}]; break;
@@ -1185,9 +1188,12 @@ globalThis.XMLHttpRequest = class MockFullXHR {{
   const d1 = ztools.getPrimaryDisplay();
   const dAll = ztools.getAllDisplays();
   const dNear = ztools.getDisplayNearestPoint({{ x: 1, y: 2 }});
+  const dMatch = ztools.getDisplayMatching({{ x: 1, y: 2, width: 3, height: 4 }});
   const cursor = ztools.getCursorScreenPoint();
   const scrPt = ztools.dipToScreenPoint({{ x: 10, y: 20 }});
   const dipPt = ztools.screenToDipPoint({{ x: 20, y: 40 }});
+  const scrRect = ztools.dipToScreenRect({{ x: 10, y: 20, width: 30, height: 40 }});
+  const dipRect = ztools.screenToDipRect({{ x: 20, y: 40, width: 60, height: 80 }});
 
   ztools.setFeature({{ code: 'dyn-1', cmds: ['dyn'] }});
   const feats = ztools.getFeatures();
@@ -1224,9 +1230,12 @@ globalThis.XMLHttpRequest = class MockFullXHR {{
     d1,
     dAllLen: dAll.length,
     dNear,
+    dMatch,
     cursor,
     scrPt,
     dipPt,
+    scrRect,
+    dipRect,
     feats,
     chunks,
     aiResContent: aiRes.content,
@@ -1275,6 +1284,15 @@ globalThis.XMLHttpRequest = class MockFullXHR {{
     assert_eq!(out["saved"], json!("/tmp/save.txt"));
     assert_eq!(out["scrPt"], json!({ "x": 20, "y": 40 }));
     assert_eq!(out["dipPt"], json!({ "x": 10, "y": 20 }));
+    assert_eq!(out["dMatch"], json!({ "id": 2 }));
+    assert_eq!(
+        out["scrRect"],
+        json!({ "x": 20, "y": 40, "width": 60, "height": 80 })
+    );
+    assert_eq!(
+        out["dipRect"],
+        json!({ "x": 10, "y": 20, "width": 30, "height": 40 })
+    );
     assert_eq!(out["feats"], json!([{ "code": "f1" }]));
     assert_eq!(out["chunks"], json!(["AI ", "reply"]));
     assert_eq!(out["aiResContent"], json!("AI reply"));
@@ -1957,4 +1975,193 @@ window.regressionApi = {
     assert!(shell_ops.iter().any(|(op, _)| op == "shell/beep"));
 
     rt.shutdown().unwrap();
+}
+
+#[test]
+fn spec_015_r6d_async_file_icon_matches_the_sync_icon() {
+    let init_script = build_initialization_script("async-icon-plugin");
+    let test_js = format!(
+        r#"
+const ops = [];
+globalThis.window = globalThis;
+globalThis.XMLHttpRequest = class MockIconXHR {{
+  open(method, url) {{ this.url = url; }}
+  setRequestHeader() {{}}
+  send(body) {{
+    const op = this.url.replace(/^aitools-sync:\/\/[^/]+\//, '');
+    const payload = body ? JSON.parse(body) : {{}};
+    ops.push({{ op, path: payload.path }});
+    this.status = 200;
+    if (op !== 'system/getFileIcon') {{
+      this.responseText = JSON.stringify({{ ok: true, data: true }});
+      return;
+    }}
+    if (payload.path === '/boom') {{
+      this.responseText = JSON.stringify({{ ok: false, error: 'icon failed' }});
+      return;
+    }}
+    this.responseText = JSON.stringify({{ ok: true, data: 'data:image/png;base64,' + payload.path }});
+  }}
+}};
+
+{init_script}
+
+(async function main() {{
+  const syncIcon = utools.getFileIcon('/tmp/a.txt');
+  const pending = ztools.getFileIconAsync('/tmp/a.txt');
+  const isThenable = typeof pending.then === 'function';
+  const asyncIcon = await pending;
+  const nullPath = await aitools.getFileIconAsync(null);
+  let rejected = null;
+  let threwSynchronously = false;
+  try {{
+    const failing = rubick.getFileIconAsync('/boom');
+    await failing;
+  }} catch (error) {{
+    rejected = String(error && error.message ? error.message : error);
+    threwSynchronously = false;
+  }}
+  const frozen = Object.isFrozen(utools);
+  console.log(JSON.stringify({{
+    sameGlobals: [aitools, ztools, utools, rubick].every((g) => g === utools),
+    frozen,
+    hasAsync: typeof utools.getFileIconAsync === 'function',
+    isThenable,
+    syncIcon,
+    asyncIcon,
+    matches: syncIcon === asyncIcon,
+    nullPath,
+    rejected,
+    threwSynchronously,
+    ops: ops.filter((entry) => entry.op === 'system/getFileIcon').map((entry) => entry.path),
+  }}));
+}})().catch((error) => {{
+  console.error(error);
+  process.exit(1);
+}});
+"#
+    );
+
+    let out = run_node_script(&test_js);
+    assert_eq!(out["sameGlobals"], json!(true));
+    assert_eq!(out["frozen"], json!(true));
+    assert_eq!(out["hasAsync"], json!(true));
+    assert_eq!(out["isThenable"], json!(true));
+    assert_eq!(
+        out["syncIcon"],
+        json!("data:image/png;base64,/tmp/a.txt"),
+        "{out}"
+    );
+    assert_eq!(out["asyncIcon"], out["syncIcon"], "{out}");
+    assert_eq!(out["matches"], json!(true));
+    // The async member must normalize a null path exactly like the sync one.
+    assert_eq!(out["nullPath"], json!("data:image/png;base64,"), "{out}");
+    // A host failure rejects instead of throwing synchronously.
+    assert_eq!(out["rejected"], json!("icon failed"), "{out}");
+    assert_eq!(out["threwSynchronously"], json!(false));
+    assert_eq!(
+        out["ops"],
+        json!(["/tmp/a.txt", "/tmp/a.txt", "", "/boom"]),
+        "{out}"
+    );
+}
+
+#[test]
+fn spec_015_r6e_find_in_page_fails_explicitly_instead_of_returning_false() {
+    let init_script = build_initialization_script("find-in-page-plugin");
+    let test_js = format!(
+        r#"
+const ops = [];
+globalThis.window = globalThis;
+globalThis.XMLHttpRequest = class MockFindXHR {{
+  open(method, url) {{ this.url = url; }}
+  setRequestHeader() {{}}
+  send(body) {{
+    const op = this.url.replace(/^aitools-sync:\/\/[^/]+\//, '');
+    ops.push(op);
+    if (op === 'window/getWindowType') {{
+      // The host answers a real value for a detached plugin window (`SPEC-015-R6e`).
+      this.status = 200;
+      this.responseText = JSON.stringify('detach');
+      return;
+    }}
+    this.status = 501;
+    this.responseText = JSON.stringify({{
+      error: true,
+      message: op + ' is not implemented by this host: no find-in-page capability exists',
+    }});
+  }}
+}};
+
+{init_script}
+
+const out = {{}};
+out.hasGetWindowType = typeof utools.getWindowType === 'function';
+out.windowType = utools.getWindowType();
+out.windowTypeSame = [aitools, ztools, utools, rubick].every((g) => g.getWindowType() === out.windowType);
+try {{
+  utools.findInPage('needle');
+  out.findThrew = false;
+}} catch (error) {{
+  out.findThrew = true;
+  out.findMessage = String(error && error.message ? error.message : error);
+}}
+try {{
+  ztools.stopFindInPage();
+  out.stopThrew = false;
+}} catch (error) {{
+  out.stopThrew = true;
+  out.stopMessage = String(error && error.message ? error.message : error);
+}}
+globalThis.XMLHttpRequest = undefined;
+try {{
+  rubick.findInPage('needle');
+  out.noTransportThrew = false;
+}} catch (error) {{
+  out.noTransportThrew = true;
+  out.noTransportMessage = String(error && error.message ? error.message : error);
+}}
+out.ops = ops;
+console.log(JSON.stringify(out));
+"#
+    );
+
+    let out = run_node_script(&test_js);
+    assert_eq!(out["hasGetWindowType"], json!(true));
+    assert_eq!(out["windowType"], json!("detach"));
+    assert_eq!(out["windowTypeSame"], json!(true));
+    assert_eq!(out["findThrew"], json!(true), "{out}");
+    assert!(
+        out["findMessage"]
+            .as_str()
+            .is_some_and(|m| m.contains("not implemented")),
+        "{out}"
+    );
+    assert_eq!(out["stopThrew"], json!(true), "{out}");
+    assert!(
+        out["stopMessage"]
+            .as_str()
+            .is_some_and(|m| m.contains("not implemented")),
+        "{out}"
+    );
+    assert_eq!(out["noTransportThrew"], json!(true), "{out}");
+    assert!(
+        out["noTransportMessage"]
+            .as_str()
+            .is_some_and(|m| m.contains("not supported by this host")),
+        "{out}"
+    );
+    assert_eq!(
+        out["ops"],
+        json!([
+            "window/getWindowType",
+            "window/getWindowType",
+            "window/getWindowType",
+            "window/getWindowType",
+            "window/getWindowType",
+            "window/findInPage",
+            "window/stopFindInPage"
+        ]),
+        "{out}"
+    );
 }
