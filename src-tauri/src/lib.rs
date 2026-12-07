@@ -178,7 +178,7 @@ pub fn index_startup_sources(
 ) -> StartupIndexSummary {
     let mut summary = StartupIndexSummary::default();
     if let Some(dir) = builtin_dir.filter(|d| d.is_dir()) {
-        let res = state.sessions.sync_plugins_directory(dir);
+        let res = state.sessions.sync_builtin_plugins_directory(dir);
         summary.plugins_indexed += res.indexed_plugins;
         summary.plugin_features_indexed += res.indexed_features;
     }

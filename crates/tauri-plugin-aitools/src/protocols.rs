@@ -337,7 +337,7 @@ pub fn handle_sync_request_with_session(
         return ProtocolReply::json(200, &value);
     }
 
-    match sessions.exec_sync_op(&plugin_id, &op, payload, true) {
+    match sessions.exec_sync_op_with_caller(&plugin_id, &op, payload, true, Some(webview_label)) {
         Ok(value) => ProtocolReply::json(200, &value),
         Err(err) => {
             let mut body_val = json!({

@@ -1,5 +1,9 @@
 //! Native file selection hydration and ZTools `files` matching at the launcher boundary.
 
+#[cfg(test)]
+#[path = "launcher_files_tests.rs"]
+mod tests;
+
 use std::path::Path;
 
 use aitools_ai::launcher::{LauncherDecision, LauncherHit};
@@ -17,23 +21,24 @@ impl PluginSessionManager {
         paths: &[String],
     ) -> crate::Result<LauncherDecision> {
         let files = resolve_paths(paths)?;
-        let mut matches = {
+        let matches = {
             let index = self
                 .search_index
                 .read()
                 .map_err(|_| PluginError::LockPoisoned("search_index"))?;
             index
-                .search_file_content(&files)?
+                .search_file_content_with_labels(&files)?
                 .into_iter()
-                .map(|hit| LauncherHit::from_match_with_index(hit, &index))
+                .map(|(result, label)| {
+                    let mut hit = LauncherHit::from_match_with_index(result, &index);
+                    if let Some(label) = label {
+                        hit.label = label.to_owned();
+                    }
+                    hit
+                })
                 .collect::<Vec<_>>()
         };
-        self.enrich_and_rank_search_hits(&mut matches);
-        let top_confidence = matches.first().map_or(0.0, |hit| hit.confidence);
-        Ok(LauncherDecision::DeterministicResults {
-            matches,
-            top_confidence,
-        })
+        self.attachment_search_result(matches)
     }
 
     pub(crate) fn file_launch_action(

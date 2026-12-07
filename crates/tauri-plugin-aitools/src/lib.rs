@@ -13,17 +13,30 @@ mod launcher_ipc;
 mod launcher_paste;
 #[cfg(test)]
 mod launcher_regressions;
+mod launcher_search;
+#[cfg(test)]
+mod launcher_search_tests;
 mod lazy_wasm_host;
 mod legacy_file_dialog;
 mod list_mode;
 mod main_push;
 mod main_push_page;
+mod plugin_catalog;
+mod plugin_enablement;
 mod plugin_launch;
+#[cfg(test)]
+mod plugin_management_tests;
+mod plugin_scan;
+mod plugin_source;
+#[cfg(test)]
+mod plugin_source_tests;
 mod plugin_window;
 pub mod protocols;
 pub mod session;
 mod session_ops;
 mod sync_dialog_dispatch;
+#[cfg(test)]
+mod sync_surface_tests;
 
 #[cfg(feature = "hidden-window-fixture")]
 pub use plugin_window::hide_plugin_windows_for_fixture;
@@ -38,7 +51,10 @@ use std::sync::{Arc, Mutex, RwLock};
 use aitools_ai::broker::{ModelBroker, ModelProfile, ModelProfileKind, ProviderKind};
 use aitools_ai::context_fusion::{suggest_zero_query_actions, ContextEnvelope, QuickAgentAction};
 use aitools_ai::hitl::PolicyGuard;
-use aitools_ai::launcher::{evaluate_launcher_input, LauncherDecision};
+#[cfg(test)]
+use aitools_ai::launcher::evaluate_launcher_input;
+#[cfg(test)]
+use aitools_ai::launcher::LauncherDecision;
 use aitools_ai::planner::{
     execute_agent_prompt, execute_dag, AgentPromptChip, AgentPromptRequest, AgentStreamEvent,
     AgentTurnResult, DagEvent, DagPlan, HitlBroker, HitlResolution,
@@ -491,49 +507,6 @@ pub struct FrontendLogPayload {
 }
 
 #[tauri::command]
-fn search_features<R: Runtime>(
-    query: String,
-    tab_pressed: bool,
-    submitted: bool,
-    file_paths: Option<Vec<String>>,
-    image_selected: Option<bool>,
-    webview: tauri::Webview<R>,
-    state: tauri::State<'_, AitoolsState>,
-) -> std::result::Result<LauncherDecision, String> {
-    ensure_host_webview(webview.label())?;
-    if image_selected.unwrap_or(false) {
-        if file_paths.is_some() {
-            return Err("Only one media selection is allowed".into());
-        }
-        return state
-            .sessions
-            .search_launcher_image()
-            .map_err(|err| err.to_string());
-    }
-    if let Some(paths) = file_paths {
-        return state
-            .sessions
-            .search_launcher_files(&paths)
-            .map_err(|err| err.to_string());
-    }
-    let index = state
-        .search_index
-        .read()
-        .map_err(|_| "search index lock poisoned".to_string())?;
-    let mut decision = evaluate_launcher_input(&index, &query, tab_pressed, submitted)
-        .map_err(|e| e.to_string())?;
-    if let LauncherDecision::DeterministicResults {
-        ref mut matches,
-        ref mut top_confidence,
-    } = decision
-    {
-        state.sessions.enrich_and_rank_search_hits(matches);
-        *top_confidence = matches.first().map_or(0.0, |h| h.confidence);
-    }
-    Ok(decision)
-}
-
-#[tauri::command]
 fn featured_home_items<R: Runtime>(
     limit: Option<usize>,
     webview: tauri::Webview<R>,
@@ -593,7 +566,7 @@ async fn reveal_in_finder<R: Runtime>(
     clippy::too_many_arguments,
     reason = "Tauri IPC command parameters map directly to flat JSON invoke keys"
 )]
-fn search_list_mode<R: Runtime>(
+async fn search_list_mode<R: Runtime>(
     session_id: String,
     plugin_id: String,
     feature_code: String,
@@ -605,13 +578,19 @@ fn search_list_mode<R: Runtime>(
 ) -> std::result::Result<ListSearchResponse, String> {
     ensure_host_webview(webview.label())?;
     let _ = trace_id;
-    let sink: Arc<dyn ListPushSink> = Arc::new(ChannelListSink {
-        channel: on_list_event,
-    });
-    state
-        .sessions
-        .search_list_mode(&session_id, &plugin_id, &feature_code, &query, Some(sink))
-        .map_err(|e| e.to_string())
+    // SPEC-016-R2i: the session lookup and list-push sink creation must not run on Tauri's
+    // synchronous command dispatch; the host guard above already ran.
+    let sessions = Arc::clone(&state.sessions);
+    tauri::async_runtime::spawn_blocking(move || {
+        let sink: Arc<dyn ListPushSink> = Arc::new(ChannelListSink {
+            channel: on_list_event,
+        });
+        sessions
+            .search_list_mode(&session_id, &plugin_id, &feature_code, &query, Some(sink))
+            .map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| format!("list search task failed: {e}"))?
 }
 
 #[tauri::command]
@@ -638,8 +617,9 @@ fn select_list_item<R: Runtime>(
 }
 
 #[tauri::command]
-fn sync_ztools_dir<R: Runtime>(
+async fn sync_ztools_dir<R: Runtime>(
     dir_path: Option<String>,
+    trace_id: Option<String>,
     webview: tauri::Webview<R>,
     state: tauri::State<'_, AitoolsState>,
 ) -> std::result::Result<SyncZtoolsResult, String> {
@@ -652,7 +632,13 @@ fn sync_ztools_dir<R: Runtime>(
             .join("plugins")
             .join("ztools"),
     };
-    Ok(state.sessions.sync_plugins_directory(&target))
+    let sessions = Arc::clone(&state.sessions);
+    let trace_id = trace_id.unwrap_or_else(|| "plugin-scan-0".to_owned());
+    tauri::async_runtime::spawn_blocking(move || {
+        plugin_scan::scan_with_trace(&sessions, &target, &trace_id)
+    })
+    .await
+    .map_err(|err| format!("plugin scan task failed: {err}"))
 }
 
 #[tauri::command]
@@ -935,6 +921,11 @@ fn invoke_legacy_list_feature<R: Runtime>(
     state: tauri::State<'_, AitoolsState>,
 ) -> std::result::Result<u64, String> {
     ensure_host_webview(webview.label())?;
+    let _permit = state
+        .sessions
+        .plugin_enablement
+        .enter(&plugin_id)
+        .map_err(|err| err.to_string())?;
     let sink = Arc::new(ChannelListSink { channel });
     let handle = invoke_preload_list_feature(
         &plugin_id,
@@ -1218,7 +1209,7 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
         })
         .register_asynchronous_uri_scheme_protocol("aitools-sync", sync_dialog_dispatch::handle)
         .invoke_handler(tauri::generate_handler![
-            search_features,
+            launcher_search::search_features,
             featured_home_items,
             launcher_home_sections,
             launcher_mutate_state,
@@ -1226,6 +1217,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             zero_query_suggestions,
             launcher_ipc::launch_item,
             launcher_ipc::dismiss_list_session,
+            plugin_catalog::indexed_plugin_catalog,
+            plugin_catalog::set_indexed_plugin_enabled,
             main_push::query_main_push,
             main_push::select_main_push,
             launcher_paste::read_launcher_copied_files,

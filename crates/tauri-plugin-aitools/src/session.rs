@@ -10,8 +10,8 @@ use crate::lazy_wasm_host::LazyWasmHost;
 use aitools_ai::broker::{ApiKeyProvider, ModelBroker};
 use aitools_ai::launcher::LauncherHit;
 use aitools_core::{
-    current_ztools_platform, load_plugin_dir, Cmd, Feature, FeatureEntry, FeatureSearchIndex,
-    LoadedPlugin, PluginRuntimeTier, StorageEngine,
+    current_ztools_platform, Cmd, Feature, FeatureEntry, FeatureSearchIndex, LoadedPlugin,
+    PluginRuntimeTier, StorageEngine,
 };
 use aitools_js_bridge::{
     ExportedWindowProp, HostBridgeHandler, JsBridgeError, ListItem, ListPushSink,
@@ -759,7 +759,9 @@ impl HostBridgeHandler for SessionHostBridge {
         } else {
             format!("window/{op}")
         };
-        mgr.exec_sync_op(plugin_id, &full_op, payload, false)
+        // A preload runs inside its plugin's own detached window, so the caller label is that window.
+        let caller_label = format!("plugin-{plugin_id}");
+        mgr.exec_sync_op_with_caller(plugin_id, &full_op, payload, false, Some(&caller_label))
             .map_err(|e| JsBridgeError::HostRpc(e.message))
     }
 
@@ -910,6 +912,7 @@ pub struct PluginSessionManager {
     pub(crate) execution_mode: RwLock<PreloadExecutionMode>,
     pub(crate) base_features: RwLock<Vec<FeatureEntry>>,
     pub(crate) loaded_plugins: RwLock<HashMap<String, LoadedPlugin>>,
+    pub(crate) plugin_enablement: Arc<crate::plugin_enablement::PluginEnablement>,
     pub(crate) app_catalog: RwLock<HashMap<String, LauncherApp>>,
     pub(crate) preload_sessions: Mutex<HashMap<String, Arc<ActivePreloadSession>>>,
     pub(crate) list_sessions: Mutex<HashMap<String, crate::list_mode::ListModeSession>>,
@@ -951,6 +954,7 @@ impl PluginSessionManager {
             .build()?;
         let execution_mode = resolve_env_execution_mode();
         let initial_launcher_state = crate::session_ops::load_host_launcher_state(&deps.storage);
+        let plugin_enablement = crate::plugin_enablement::PluginEnablement::load(&deps.storage)?;
         let manager = Arc::new(Self {
             self_weak: Mutex::new(Weak::new()),
             storage: deps.storage,
@@ -966,6 +970,7 @@ impl PluginSessionManager {
             execution_mode: RwLock::new(execution_mode),
             base_features: RwLock::new(deps.initial_features.to_vec()),
             loaded_plugins: RwLock::new(HashMap::new()),
+            plugin_enablement,
             app_catalog: RwLock::new(HashMap::new()),
             preload_sessions: Mutex::new(HashMap::new()),
             list_sessions: Mutex::new(HashMap::new()),
@@ -1037,10 +1042,33 @@ impl PluginSessionManager {
     ///
     /// Returns [`crate::PluginError`] if mounting the plugin root or rebuilding the search index fails.
     pub fn register_loaded_plugin(&self, plugin: LoadedPlugin) -> crate::Result<()> {
-        self.mounts.register_root(&plugin.id, &plugin.root_dir)?;
-        if let Ok(mut guard) = self.loaded_plugins.write() {
-            guard.insert(plugin.id.clone(), plugin);
+        let mut control = self.plugin_enablement.lock()?;
+        let stamp = crate::plugin_source::SourceStamp::from_scan(&plugin).ok_or_else(|| {
+            crate::PluginError::InvalidInput("plugin source changed during registration".into())
+        })?;
+        if plugin.id == "system-apps" {
+            return Err(crate::PluginError::InvalidInput(
+                "reserved plugin ID: system-apps".into(),
+            ));
         }
+        let mut plugins = self
+            .loaded_plugins
+            .write()
+            .map_err(|_| crate::PluginError::LockPoisoned("loaded_plugins"))?;
+        if plugins
+            .get(&plugin.id)
+            .is_some_and(|existing| existing.root_dir != plugin.root_dir)
+        {
+            return Err(crate::PluginError::InvalidInput(format!(
+                "{}: plugin ID conflicts with another root",
+                plugin.id
+            )));
+        }
+        self.mounts.register_root(&plugin.id, &plugin.root_dir)?;
+        control.sources.insert(plugin.id.clone(), stamp);
+        plugins.insert(plugin.id.clone(), plugin);
+        drop(plugins);
+        drop(control);
         self.rebuild_search_index()
     }
 
@@ -1059,108 +1087,48 @@ impl PluginSessionManager {
         self.rebuild_search_index()
     }
 
-    /// Scans `dir` read-only for `aitools.manifest.json` / `plugin.json` plugins without mutating files (`INV-ZTOOLS-IMMUTABLE`).
-    pub fn sync_plugins_directory(&self, dir: &Path) -> SyncZtoolsResult {
-        let dir_str = dir.to_string_lossy().to_string();
-        let mut errors = Vec::new();
-        let mut indexed_plugins = 0usize;
-        let mut indexed_features = 0usize;
-
-        if !dir.is_dir() {
-            return SyncZtoolsResult {
-                dir: dir_str,
-                indexed_plugins: 0,
-                indexed_features: 0,
-                errors: vec![format!(
-                    "plugin directory does not exist: {}",
-                    dir.display()
-                )],
-            };
-        }
-
-        let entries = match std::fs::read_dir(dir) {
-            Ok(rd) => rd,
-            Err(err) => {
-                return SyncZtoolsResult {
-                    dir: dir_str,
-                    indexed_plugins: 0,
-                    indexed_features: 0,
-                    errors: vec![format!("failed to read {}: {err}", dir.display())],
-                };
-            }
-        };
-
-        let mut loaded_batch = Vec::new();
-        let mut subdirs: Vec<std::path::PathBuf> = entries
-            .filter_map(|e| e.ok().map(|entry| entry.path()))
-            .filter(|p| {
-                p.is_dir()
-                    && !p
-                        .file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.starts_with('.'))
-            })
-            .collect();
-        subdirs.sort();
-
-        // Also allow syncing a single plugin directory directly when passed to `sync_ztools_dir`.
-        if dir.join("plugin.json").is_file() || dir.join("aitools.manifest.json").is_file() {
-            subdirs.clear();
-            subdirs.push(dir.to_path_buf());
-        }
-
-        let platform = current_ztools_platform();
-        for plugin_dir in subdirs {
-            if !plugin_dir.join("plugin.json").is_file()
-                && !plugin_dir.join("aitools.manifest.json").is_file()
-            {
-                continue;
-            }
-            match load_plugin_dir(&plugin_dir) {
-                Ok(plugin) => {
-                    if let Err(err) = self.mounts.register_root(&plugin.id, &plugin.root_dir) {
-                        errors.push(format!("{}: mount failed: {err}", plugin.id));
-                        continue;
-                    }
-                    indexed_plugins += 1;
-                    indexed_features +=
-                        plugin.to_feature_entries_for_platform(Some(platform)).len();
-                    loaded_batch.push(plugin);
-                }
-                Err(err) => {
-                    errors.push(format!("{}: {err}", plugin_dir.display()));
-                }
-            }
-        }
-
-        if let Ok(mut guard) = self.loaded_plugins.write() {
-            for plugin in loaded_batch {
-                guard.insert(plugin.id.clone(), plugin);
-            }
-        }
-        if let Err(err) = self.rebuild_search_index() {
-            errors.push(format!("search index rebuild failed: {err}"));
-        }
-
-        SyncZtoolsResult {
-            dir: dir_str,
-            indexed_plugins,
-            indexed_features,
-            errors,
-        }
-    }
-
     /// Rebuilds the shared [`FeatureSearchIndex`] from base features, registered apps, loaded plugins, and dynamic features.
     ///
     /// # Errors
     ///
     /// Returns [`crate::PluginError`] if compiling any feature command regex fails or locks are poisoned.
     pub fn rebuild_search_index(&self) -> crate::Result<()> {
+        let state = self.plugin_enablement.lock()?;
+        let next_index =
+            self.build_search_index(&state.disabled, &state.builtin, &state.sources)?;
+        let mut idx_guard = self
+            .search_index
+            .write()
+            .map_err(|_| crate::PluginError::LockPoisoned("search_index"))?;
+        *idx_guard = next_index;
+        Ok(())
+    }
+
+    pub(crate) fn build_search_index(
+        &self,
+        disabled: &HashSet<String>,
+        builtin: &HashSet<String>,
+        sources: &HashMap<String, crate::plugin_source::SourceStamp>,
+    ) -> crate::Result<FeatureSearchIndex> {
         let mut all_features: Vec<FeatureEntry> = self
             .base_features
             .read()
             .map_err(|_| crate::PluginError::LockPoisoned("base_features"))?
             .clone();
+        let loaded_ids: HashSet<String> = self
+            .loaded_plugins
+            .read()
+            .map_err(|_| crate::PluginError::LockPoisoned("loaded_plugins"))?
+            .keys()
+            .cloned()
+            .collect();
+        all_features.retain(|feature| {
+            (!disabled.contains(&feature.plugin_id) || builtin.contains(&feature.plugin_id))
+                && (!loaded_ids.contains(&feature.plugin_id)
+                    || sources
+                        .get(&feature.plugin_id)
+                        .is_some_and(|stamp| stamp.metadata_matches()))
+        });
 
         if let Ok(apps) = self.app_catalog.read() {
             let mut app_list: Vec<(&String, &LauncherApp)> = apps.iter().collect();
@@ -1204,7 +1172,16 @@ impl PluginSessionManager {
             let mut sorted_ids: Vec<&String> = plugins.keys().collect();
             sorted_ids.sort();
             for id in sorted_ids {
+                if disabled.contains(id) && !builtin.contains(id) {
+                    continue;
+                }
                 if let Some(plugin) = plugins.get(id) {
+                    if sources
+                        .get(id)
+                        .is_none_or(|stamp| !stamp.metadata_matches())
+                    {
+                        continue;
+                    }
                     let mut map_local_icon = |local_path: &Path| -> Option<String> {
                         if local_path
                             .extension()
@@ -1250,13 +1227,7 @@ impl PluginSessionManager {
             }
         }
 
-        let next_index = FeatureSearchIndex::try_build(&all_features)?;
-        let mut idx_guard = self
-            .search_index
-            .write()
-            .map_err(|_| crate::PluginError::LockPoisoned("search_index"))?;
-        *idx_guard = next_index;
-        Ok(())
+        Ok(FeatureSearchIndex::try_build(&all_features)?)
     }
 
     /// Resolves accurate `LauncherHit.kind` hints from loaded plugin manifests (`"app"`, `"wasm"`, `"list"`, `"plugin"`).
@@ -1310,12 +1281,30 @@ impl PluginSessionManager {
             }
         };
 
+        let available = self.plugin_enablement.lock().ok().map(|state| {
+            (
+                state
+                    .disabled
+                    .difference(&state.builtin)
+                    .cloned()
+                    .collect::<HashSet<_>>(),
+                state.sources.clone(),
+            )
+        });
         let mut builtin_hits: Vec<LauncherHit> = Vec::new();
         let mut ztools_hits: Vec<LauncherHit> = Vec::new();
         if let Ok(plugins) = self.loaded_plugins.read() {
             let mut by_builtin: HashMap<&str, &LoadedPlugin> = HashMap::new();
             let mut others: Vec<&LoadedPlugin> = Vec::new();
             for plugin in plugins.values() {
+                if available.as_ref().is_none_or(|(disabled, sources)| {
+                    disabled.contains(&plugin.id)
+                        || sources
+                            .get(&plugin.id)
+                            .is_none_or(|stamp| !stamp.metadata_matches())
+                }) {
+                    continue;
+                }
                 if let Some(pos) = CURATED_BUILTIN_ORDER.iter().position(|id| *id == plugin.id) {
                     by_builtin.insert(CURATED_BUILTIN_ORDER[pos], plugin);
                 } else {
@@ -1510,16 +1499,24 @@ impl PluginSessionManager {
     /// Checks manifest permission declarations for v2 `aitools.manifest.json` plugins (`SPEC-016-R4`).
     ///
     /// Legacy v1 ZTools `plugin.json` manifests (which do not carry an `aitools.manifest.json` `permissions`
-    /// array) retain compatibility across standard ZTools ops while sandboxed capability boundaries enforce isolation.
+    /// array) retain compatibility across the **known** host op surface only: an op that is not part of
+    /// the known host op table (`required_permissions_for_op`) is denied for v1 and v2 alike instead of
+    /// falling through to a "no permission required" default.
     ///
     /// # Errors
     ///
-    /// Returns [`SyncOpError`] with status `403` when a v2 manifest lacks the permission required by `op`.
+    /// Returns [`SyncOpError`] with status `403` when `op` is outside the known host surface, or when a v2
+    /// manifest lacks the permission required by `op`.
     pub fn check_sync_permission(
         &self,
         plugin_id: &str,
         op: &str,
     ) -> std::result::Result<(), SyncOpError> {
+        let Some(required) = required_permissions_for_op(op) else {
+            return Err(SyncOpError::forbidden(format!(
+                "permission denied (403): op '{op}' is not part of the host sync surface for plugin '{plugin_id}'"
+            )));
+        };
         let Ok(plugins) = self.loaded_plugins.read() else {
             return Ok(());
         };
@@ -1530,35 +1527,6 @@ impl PluginSessionManager {
             return Ok(());
         }
         let perms = &plugin.permissions;
-        let required: &[&str] = match op {
-            "db/get" | "db/allDocs" | "db/getAttachment" | "db/getAttachmentType" => {
-                &["db.read", "db.*", "db"]
-            }
-            "db/put" | "db/remove" | "db/bulkDocs" | "db/putAttachment" | "db/removeAttachment" => {
-                &["db.write", "db.*", "db"]
-            }
-            "clipboard/readText"
-            | "clipboard/readImage"
-            | "clipboard/getCopyedFiles"
-            | "clipboard/getHistory"
-            | "clipboard/search" => &["clipboard.read", "clipboard.*", "clipboard"],
-            "clipboard/copyText"
-            | "clipboard/copyImage"
-            | "clipboard/copyFile"
-            | "clipboard/paste"
-            | "clipboard/deleteItem"
-            | "clipboard/clearHistory" => &["clipboard.write", "clipboard.*", "clipboard"],
-            "notification/show" => &["notification", "notifications"],
-            "shell/openExternal" | "shell/openPath" | "shell/showItemInFolder" => {
-                &["shell.open", "shell.exec", "shell.*", "opener"]
-            }
-            "shell/beep" => &[],
-            s if s.starts_with("shell/") => &["shell.exec", "shell.*"],
-            "ai/chat" => &["ai.fast", "ai.balanced", "ai.deep", "ai.*"],
-            "ai/allModels" | "ai/abort" => &["ai.fast", "ai.balanced", "ai.deep", "ai.*"],
-            s if s.starts_with("http/") => &["network", "net", "net.*", "http"],
-            _ => &[],
-        };
         if required.is_empty() || has_any_perm(perms, required) {
             return Ok(());
         }
@@ -1585,6 +1553,13 @@ impl PluginSessionManager {
         &self,
         plugin_id: &str,
     ) -> std::result::Result<(Arc<PreloadRuntime>, PreloadLoadInfo), SyncOpError> {
+        let _permit = self
+            .plugin_enablement
+            .enter(plugin_id)
+            .map_err(|err| SyncOpError::forbidden(err.to_string()))?;
+        if !self.source_current(plugin_id) {
+            return Err(SyncOpError::not_found("plugin source is unavailable"));
+        }
         let existing = {
             let guard = self
                 .preload_sessions
@@ -1789,6 +1764,102 @@ fn has_any_perm(perms: &[String], accepted: &[&str]) -> bool {
         accepted
             .iter()
             .any(|candidate| p.eq_ignore_ascii_case(candidate))
+    })
+}
+
+/// Permission families required by each op on the host's known `aitools-sync://` surface (`SPEC-016-R4`).
+///
+/// `None` means the op is **not** part of that surface and must be denied; `Some(&[])` means the op is
+/// known and deliberately requires no manifest permission. The table is exhaustive on purpose: an
+/// unlisted op used to fall into a no-permission default branch, which silently granted every future op.
+pub(crate) fn required_permissions_for_op(op: &str) -> Option<&'static [&'static str]> {
+    const NONE: &[&str] = &[];
+    const DB_READ: &[&str] = &["db.read", "db.*", "db"];
+    const DB_WRITE: &[&str] = &["db.write", "db.*", "db"];
+    const CLIPBOARD_READ: &[&str] = &["clipboard.read", "clipboard.*", "clipboard"];
+    const CLIPBOARD_WRITE: &[&str] = &["clipboard.write", "clipboard.*", "clipboard"];
+    const NOTIFICATION: &[&str] = &["notification", "notifications"];
+    const SHELL_OPEN: &[&str] = &["shell.open", "shell.exec", "shell.*", "opener"];
+    const AI: &[&str] = &["ai.fast", "ai.balanced", "ai.deep", "ai.*"];
+    const NETWORK: &[&str] = &["network", "net", "net.*", "http"];
+
+    Some(match op {
+        "db/get" | "db/allDocs" | "db/getAttachment" | "db/getAttachmentType" => DB_READ,
+        "db/put" | "db/remove" | "db/bulkDocs" | "db/putAttachment" | "db/removeAttachment" => {
+            DB_WRITE
+        }
+        "clipboard/readText"
+        | "clipboard/readImage"
+        | "clipboard/getCopyedFiles"
+        | "clipboard/getHistory"
+        | "clipboard/search" => CLIPBOARD_READ,
+        "clipboard/copyText"
+        | "clipboard/copyImage"
+        | "clipboard/copyFile"
+        | "clipboard/paste"
+        | "clipboard/deleteItem"
+        | "clipboard/clearHistory" => CLIPBOARD_WRITE,
+        "notification/show" => NOTIFICATION,
+        "shell/openExternal" | "shell/openPath" | "shell/showItemInFolder" => SHELL_OPEN,
+        "ai/chat" | "ai/allModels" | "ai/abort" => AI,
+        // Known and deliberately permission-free: window/lifecycle, environment reads, display metrics,
+        // dynamic features, native dialogs, and the plugin's own preload bridge. They were permission-free
+        // before this table existed; changing that is a separate compatibility decision.
+        "shell/beep"
+        | "window/setSubInput"
+        | "window/setSubInputValue"
+        | "window/removeSubInput"
+        | "window/subInputFocus"
+        | "window/subInputBlur"
+        | "window/subInputSelect"
+        | "window/redirect"
+        | "window/outPlugin"
+        | "window/hideMainWindow"
+        | "window/hideMainWindowTypeString"
+        | "window/showMainWindow"
+        | "window/setExpendHeight"
+        | "window/getWindowType"
+        | "window/findInPage"
+        | "window/stopFindInPage"
+        | "system/getPath"
+        | "system/getPathForFile"
+        | "system/getFileIcon"
+        | "system/getAppName"
+        | "system/getAppVersion"
+        | "system/getNativeId"
+        | "system/isDev"
+        | "system/isMacOs"
+        | "system/isWindows"
+        | "system/isLinux"
+        | "system/isDarkColors"
+        | "system/getThemeInfo"
+        | "system/screenCapture"
+        | "system/simulateKeyboardTap"
+        | "system/simulateMouseMove"
+        | "system/simulateMouseClick"
+        | "system/readCurrentBrowserUrl"
+        | "system/readCurrentFolderPath"
+        | "display/getPrimaryDisplay"
+        | "display/getAllDisplays"
+        | "display/getCursorScreenPoint"
+        | "display/getDisplayNearestPoint"
+        | "display/getDisplayMatching"
+        | "display/dipToScreenPoint"
+        | "display/screenToDipPoint"
+        | "display/dipToScreenRect"
+        | "display/screenToDipRect"
+        | "features/getFeatures"
+        | "features/setFeature"
+        | "features/removeFeature"
+        | "features/registerMainPush"
+        | "features/mainPushResult"
+        | "dialog/showOpenDialog"
+        | "dialog/showSaveDialog"
+        | "preload/invoke"
+        | "preload/props" => NONE,
+        // The HTTP bridge accepts any sub-op; the op prefix is the capability boundary.
+        s if s.starts_with("http/") => NETWORK,
+        _ => return None,
     })
 }
 

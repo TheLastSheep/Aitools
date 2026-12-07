@@ -1,4 +1,7 @@
 mod host_focus;
+mod main_push_selection;
+mod settings_entry;
+mod theme_contrast;
 
 #[test]
 fn spec_000_signed_frame_modes_share_evidence_validation() {
@@ -246,6 +249,10 @@ fn spec_017_r3b_launcher_uses_native_drop_and_latest_search() {
     let store = include_str!("../../../packages/renderer-svelte/src/stores/launcher.svelte.ts");
     assert!(drop.contains("getCurrentWebview().onDragDropEvent"));
     assert!(launcher.contains("store.setNativeFilePaths(paths)"));
+    assert!(store.contains(
+        "setPastedFiles(paths.map((path) => ({ path, name: fileNameForChip(path) })), paths)"
+    ));
+    assert!(store.contains("runSearchForText(\"\", paths)"));
     assert!(launcher.contains("autocorrect=\"off\""));
     assert!(launcher.contains("autocapitalize=\"off\""));
     assert!(launcher.contains("spellcheck={false}"));
@@ -332,6 +339,33 @@ fn spec_015_r7a_launch_ipc_defers_work_after_the_host_guard() {
     let launch = entry.find(".launch(").unwrap();
     assert!(checked < offloaded && offloaded < launch);
     assert!(include_str!("lib.rs").contains("launcher_ipc::launch_item,"));
+}
+
+#[test]
+fn spec_016_r2i_search_ipc_defers_work_after_the_host_guard() {
+    // SPEC-016-R2i: both per-keystroke search commands must leave Tauri's synchronous
+    // command dispatch before touching the index, the session or the list-push sink.
+    let search = include_str!("launcher_search.rs");
+    let (_, entry) = search.split_once("async fn search_features").unwrap();
+    let checked = entry.find("ensure_host_webview(webview.label())?").unwrap();
+    let offloaded = entry.find("spawn_blocking(move ||").unwrap();
+    let work = entry.find("search_launcher_text").unwrap();
+    assert!(checked < offloaded && offloaded < work);
+    assert!(!search.contains("pub(crate) fn search_features"));
+
+    let lib = include_str!("lib.rs");
+    let (_, list) = lib.split_once("async fn search_list_mode").unwrap();
+    let list_checked = list.find("ensure_host_webview(webview.label())?").unwrap();
+    let list_offloaded = list.find("spawn_blocking(move ||").unwrap();
+    let list_work = list.find(".search_list_mode(").unwrap();
+    assert!(list_checked < list_offloaded && list_offloaded < list_work);
+
+    // Command names and registrations are unchanged.
+    let build = include_str!("../build.rs");
+    assert!(build.contains("\"search_features\""));
+    assert!(build.contains("\"search_list_mode\""));
+    assert!(lib.contains("launcher_search::search_features,"));
+    assert!(lib.contains("            search_list_mode,"));
 }
 
 #[test]

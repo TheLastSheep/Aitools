@@ -14,6 +14,8 @@ permissions = [
   "allow-search-list-mode",
   "allow-select-list-item",
   "allow-sync-ztools-dir",
+  "allow-indexed-plugin-catalog",
+  "allow-set-indexed-plugin-enabled",
   "allow-submit-agent-prompt",
   "allow-run-agent-dag",
   "allow-resolve-hitl-step",

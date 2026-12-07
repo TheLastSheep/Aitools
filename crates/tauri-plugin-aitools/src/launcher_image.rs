@@ -7,7 +7,7 @@ use crate::{PluginError, PluginSessionManager};
 
 impl PluginSessionManager {
     pub(crate) fn search_launcher_image(&self) -> crate::Result<LauncherDecision> {
-        let mut matches = {
+        let matches = {
             let index = self
                 .search_index
                 .read()
@@ -18,12 +18,7 @@ impl PluginSessionManager {
                 .map(|hit| LauncherHit::from_match_with_index(hit, &index))
                 .collect::<Vec<_>>()
         };
-        self.enrich_and_rank_search_hits(&mut matches);
-        let top_confidence = matches.first().map_or(0.0, |hit| hit.confidence);
-        Ok(LauncherDecision::DeterministicResults {
-            matches,
-            top_confidence,
-        })
+        self.attachment_search_result(matches)
     }
 
     pub(crate) fn image_launch_action(

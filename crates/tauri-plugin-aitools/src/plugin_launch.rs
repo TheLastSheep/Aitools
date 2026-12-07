@@ -144,6 +144,19 @@ impl PluginSessionManager {
         )
         .entered();
 
+        let _permit = if plugin_id == "system-apps" {
+            None
+        } else {
+            Some(self.plugin_enablement.enter(plugin_id)?)
+        };
+        if plugin_id != "system-apps"
+            && self.loaded_plugin(plugin_id).is_some()
+            && !self.source_current(plugin_id)
+        {
+            return Err(PluginError::NotFound(format!(
+                "plugin '{plugin_id}' source is unavailable"
+            )));
+        }
         let media_action = match (file_paths, image_data_url) {
             (Some(_), Some(_)) => {
                 return Err(PluginError::InvalidInput(
@@ -209,6 +222,12 @@ impl PluginSessionManager {
         let plugin = self.loaded_plugin(plugin_id).ok_or_else(|| {
             PluginError::NotFound(format!("plugin '{plugin_id}' is not installed or indexed"))
         })?;
+
+        if !self.source_current(plugin_id) {
+            return Err(PluginError::NotFound(format!(
+                "plugin '{plugin_id}' source is unavailable"
+            )));
+        }
 
         // 3. Tier-3 Sandboxed Wasm Execution
         if plugin.tier == PluginRuntimeTier::RustWasm

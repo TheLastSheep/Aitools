@@ -268,6 +268,7 @@ impl PluginSessionManager {
         query: &str,
         list_sink: Option<Arc<dyn ListPushSink>>,
     ) -> crate::Result<ListSearchResponse> {
+        let _permit = self.plugin_enablement.enter(plugin_id)?;
         let (action, tag) = self.reset_list_results(
             plugin_id,
             feature_code,
@@ -304,6 +305,7 @@ impl PluginSessionManager {
         item: Value,
         index: usize,
     ) -> crate::Result<SelectListResult> {
+        let _permit = self.plugin_enablement.enter(plugin_id)?;
         let (action, tag) = self.reset_list_results(
             plugin_id,
             feature_code,

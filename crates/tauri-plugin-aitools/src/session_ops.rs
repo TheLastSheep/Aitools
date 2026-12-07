@@ -35,6 +35,10 @@ const DOC_USAGE_STATS: &str = "usage_stats";
 const DOC_REMOVED_RECENT_KEYS: &str = "removed_recent_keys";
 const MAX_RECENT_HISTORY: usize = 36;
 const MAX_ICON_ANALYSIS_CACHE: usize = 4096;
+/// Sub-directory of the host icon cache that holds rendered `system/getFileIcon` results.
+const FILE_ICON_CACHE_SUBDIR: &str = "file-icons";
+/// Upper bound on cached file icons; the oldest entries are dropped beyond it.
+const MAX_FILE_ICON_CACHE_ENTRIES: usize = 512;
 
 impl PluginSessionManager {
     /// Unified dispatcher serving both `aitools-sync://<plugin_id>/<op>` and preload `HostBridgeHandler` calls (`SPEC-015-R5`/`R6`).
@@ -49,7 +53,31 @@ impl PluginSessionManager {
         payload: Value,
         check_permissions: bool,
     ) -> std::result::Result<Value, SyncOpError> {
+        self.exec_sync_op_with_caller(plugin_id, op, payload, check_permissions, None)
+    }
+
+    /// [`Self::exec_sync_op`] with the calling webview label, used by ops whose answer depends on which
+    /// host window the caller runs in (currently only `window/getWindowType`).
+    ///
+    /// `caller_label` is `None` for callers that are not a webview (the preload bridge); such callers are
+    /// resolved to the plugin's own window label.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SyncOpError`] mapped to HTTP status codes (`400`, `403`, `404`, `409`, `413`, `500`, `501`).
+    pub fn exec_sync_op_with_caller(
+        &self,
+        plugin_id: &str,
+        op: &str,
+        payload: Value,
+        check_permissions: bool,
+        caller_label: Option<&str>,
+    ) -> std::result::Result<Value, SyncOpError> {
         let _span = info_span!("sync_op", plugin_id = %plugin_id, op = %op).entered();
+        let _permit = self
+            .plugin_enablement
+            .enter(plugin_id)
+            .map_err(|err| SyncOpError::forbidden(err.to_string()))?;
         let fault_denied = self.faults.lock().is_ok_and(|f| f.inject_permission_denied);
         if fault_denied {
             return Err(SyncOpError::forbidden(
@@ -82,7 +110,7 @@ impl PluginSessionManager {
             return Ok(json!(true));
         }
         if let Some(win_sub) = op.strip_prefix("window/") {
-            return self.exec_window_op(plugin_id, win_sub, payload);
+            return self.exec_window_op(plugin_id, win_sub, payload, caller_label);
         }
         if let Some(shell_sub) = op.strip_prefix("shell/") {
             return self.exec_shell_op(shell_sub, payload);
@@ -91,7 +119,7 @@ impl PluginSessionManager {
             return self.exec_system_op(plugin_id, sys_sub, payload);
         }
         if let Some(disp_sub) = op.strip_prefix("display/") {
-            return Ok(exec_display_op(disp_sub, &payload));
+            return exec_display_op(disp_sub, &payload);
         }
         if let Some(feat_sub) = op.strip_prefix("features/") {
             return self.exec_features_op(plugin_id, feat_sub, payload);
@@ -527,6 +555,7 @@ impl PluginSessionManager {
         plugin_id: &str,
         sub: &str,
         payload: Value,
+        caller_label: Option<&str>,
     ) -> std::result::Result<Value, SyncOpError> {
         let ctl = self.window_controller();
         match sub {
@@ -688,6 +717,31 @@ impl PluginSessionManager {
                 let _ = ctl.set_expand_height(height);
                 Ok(json!(true))
             }
+            // The host window model has exactly one window per plugin, labelled `plugin-<id>`, and never
+            // embeds a plugin page inside the launcher `main` window (`SPEC-015-R6e`).
+            "getWindowType" => {
+                let label = caller_label.map_or_else(
+                    || format!("plugin-{plugin_id}"),
+                    ToString::to_string,
+                );
+                let window_type = window_type_for_caller_label(&label).ok_or_else(|| {
+                    SyncOpError::new(
+                        500,
+                        format!(
+                            "window/getWindowType: caller window label '{label}' is not a known host window"
+                        ),
+                    )
+                })?;
+                Ok(Value::String(window_type.to_string()))
+            }
+            // Recognised but not implemented: the host has no find-in-page capability, so the op fails
+            // explicitly instead of being swallowed into a `false` result by the shim.
+            "findInPage" | "stopFindInPage" => Err(SyncOpError::new(
+                501,
+                format!(
+                    "window/{sub} is not implemented by this host: no find-in-page capability exists"
+                ),
+            )),
             _ => Err(SyncOpError::not_found(format!(
                 "unknown window op: window/{sub}"
             ))),
@@ -785,8 +839,7 @@ impl PluginSessionManager {
             }
             "getFileIcon" => {
                 let path = payload.get("path").and_then(Value::as_str).unwrap_or("");
-                let _ = path;
-                Ok(Value::String(String::new()))
+                Ok(Value::String(self.resolve_file_icon(path)?))
             }
             "getAppName" => Ok(Value::String("aitools".to_string())),
             "getAppVersion" => Ok(Value::String(env!("CARGO_PKG_VERSION").to_string())),
@@ -832,6 +885,59 @@ impl PluginSessionManager {
                 "unknown system op: system/{sub}"
             ))),
         }
+    }
+
+    /// Answers `system/getFileIcon` with a real system icon (`SPEC-015-R6g`).
+    ///
+    /// An input that names no icon at all (empty string, missing path) answers an empty string without
+    /// touching AppKit. A rendered icon is cached under the host icon cache directory, keyed by the
+    /// request identity, so an updated file invalidates its entry. A genuine host or render failure is an
+    /// error, never an empty string.
+    fn resolve_file_icon(&self, input: &str) -> std::result::Result<String, SyncOpError> {
+        use aitools_native::file_icon::{
+            file_icon_cache_key, parse_file_icon_request, render_file_icon_png,
+        };
+
+        let Some(request) = parse_file_icon_request(input) else {
+            return Ok(String::new());
+        };
+        let cache_path = self
+            .mounts
+            .icon_cache_dir()
+            .and_then(|dir| file_icon_cache_key(&request).map(|key| (dir, key)))
+            .map(|(dir, key)| {
+                let mut hasher = Sha256::new();
+                hasher.update(key.as_bytes());
+                let digest = hasher.finalize();
+                let name: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+                dir.join(FILE_ICON_CACHE_SUBDIR).join(format!("{name}.png"))
+            });
+
+        if let Some(path) = cache_path.as_ref() {
+            if let Ok(bytes) = std::fs::read(path) {
+                return Ok(png_data_url(&bytes));
+            }
+        }
+
+        let rendered = render_file_icon_png(&request)
+            .map_err(|err| SyncOpError::new(500, format!("system/getFileIcon failed: {err}")))?;
+        let Some(png) = rendered else {
+            return Ok(String::new());
+        };
+
+        if let Some(path) = cache_path.as_ref() {
+            // Caching is best effort: a cache failure must not fail the request.
+            if let Some(dir) = path.parent() {
+                if let Err(err) = std::fs::create_dir_all(dir) {
+                    tracing::debug!(error = %err, "file icon cache directory is unavailable");
+                } else if let Err(err) = std::fs::write(path, &png) {
+                    tracing::debug!(error = %err, "file icon cache write failed");
+                } else {
+                    prune_icon_cache(dir, MAX_FILE_ICON_CACHE_ENTRIES);
+                }
+            }
+        }
+        Ok(png_data_url(&png))
     }
 
     fn exec_features_op(
@@ -2137,27 +2243,245 @@ fn format_unix_iso_utc(secs: u64) -> String {
     format!("{year:04}-{m:02}-{d:02}T{hour:02}:{min:02}:{sec:02}Z")
 }
 
-fn exec_display_op(sub: &str, payload: &Value) -> Value {
-    let primary = json!({
-        "id": 1,
-        "bounds": { "x": 0, "y": 0, "width": 1728, "height": 1117 },
-        "workArea": { "x": 0, "y": 25, "width": 1728, "height": 1092 },
-        "size": { "width": 1728, "height": 1117 },
-        "workAreaSize": { "width": 1728, "height": 1092 },
-        "scaleFactor": 2.0,
-        "rotation": 0,
-        "touchSupport": "unknown"
-    });
-    match sub {
-        "getPrimaryDisplay" | "getDisplayNearestPoint" => primary,
-        "getAllDisplays" => Value::Array(vec![primary]),
-        "getCursorScreenPoint" => json!({ "x": 0, "y": 0 }),
-        "dipToScreenPoint" | "screenToDipPoint" => json!({
-            "x": payload.get("x").and_then(Value::as_f64).unwrap_or(0.0),
-            "y": payload.get("y").and_then(Value::as_f64).unwrap_or(0.0),
-        }),
-        _ => Value::Null,
+/// Serves the `display/*` op family from real `NSScreen` metrics (`SPEC-015-R6f`).
+///
+/// Every op either answers with metrics read from the OS or fails; no placeholder resolution, scale factor
+/// or cursor position is ever returned. Payload validation happens before the native read so a malformed
+/// request is rejected with `400` regardless of the calling thread.
+///
+/// The conversions pick the owning display from the top-left corner of the request (in the space of the
+/// request), which keeps `dipToScreen*` and `screenToDip*` inverse to each other across displays.
+fn exec_display_op(sub: &str, payload: &Value) -> std::result::Result<Value, SyncOpError> {
+    use aitools_native::display::{
+        cursor_screen_point, dip_to_screen_point, dip_to_screen_rect, list_displays,
+        matching_display, nearest_display, primary_display, screen_to_dip_point,
+        screen_to_dip_rect, DisplayInfo, Point, Rect,
+    };
+
+    fn read_displays() -> std::result::Result<Vec<DisplayInfo>, SyncOpError> {
+        list_displays()
+            .map_err(|err| SyncOpError::new(500, format!("display metrics unavailable: {err}")))
     }
+
+    fn require_number(
+        payload: &Value,
+        key: &str,
+        op: &str,
+    ) -> std::result::Result<f64, SyncOpError> {
+        payload
+            .get(key)
+            .and_then(Value::as_f64)
+            .filter(|value| value.is_finite())
+            .ok_or_else(|| {
+                SyncOpError::bad_request(format!("{op} requires a finite numeric '{key}'"))
+            })
+    }
+
+    fn require_point(payload: &Value, op: &str) -> std::result::Result<Point, SyncOpError> {
+        Ok(Point {
+            x: require_number(payload, "x", op)?,
+            y: require_number(payload, "y", op)?,
+        })
+    }
+
+    fn require_rect(payload: &Value, op: &str) -> std::result::Result<Rect, SyncOpError> {
+        Ok(Rect {
+            x: require_number(payload, "x", op)?,
+            y: require_number(payload, "y", op)?,
+            width: require_number(payload, "width", op)?,
+            height: require_number(payload, "height", op)?,
+        })
+    }
+
+    fn rect_to_json(rect: Rect) -> Value {
+        json!({
+            "x": rect.x,
+            "y": rect.y,
+            "width": rect.width,
+            "height": rect.height,
+        })
+    }
+
+    fn point_to_json(point: Point) -> Value {
+        json!({ "x": point.x, "y": point.y })
+    }
+
+    fn display_to_json(display: &DisplayInfo) -> Value {
+        json!({
+            "id": display.id,
+            "bounds": rect_to_json(display.bounds),
+            "workArea": rect_to_json(display.work_area),
+            "workAreaSize": {
+                "width": display.work_area.width,
+                "height": display.work_area.height,
+            },
+            // Host extension kept from the previous answer shape: the bounds size in DIP.
+            "size": {
+                "width": display.bounds.width,
+                "height": display.bounds.height,
+            },
+            "scaleFactor": display.scale_factor,
+            "rotation": display.rotation,
+            "label": display.label,
+        })
+    }
+
+    let op = format!("display/{sub}");
+    match sub {
+        "getPrimaryDisplay" => {
+            let displays = read_displays()?;
+            let display = primary_display(&displays).ok_or_else(|| {
+                SyncOpError::new(
+                    500,
+                    "display metrics unavailable: no primary display".to_string(),
+                )
+            })?;
+            Ok(display_to_json(display))
+        }
+        "getAllDisplays" => {
+            let displays = read_displays()?;
+            Ok(Value::Array(
+                displays.iter().map(display_to_json).collect::<Vec<_>>(),
+            ))
+        }
+        "getCursorScreenPoint" => {
+            let point = cursor_screen_point().map_err(|err| {
+                SyncOpError::new(500, format!("cursor position unavailable: {err}"))
+            })?;
+            Ok(point_to_json(point))
+        }
+        "getDisplayNearestPoint" => {
+            let point = require_point(payload, &op)?;
+            let displays = read_displays()?;
+            let display = nearest_display(&displays, point).ok_or_else(|| {
+                SyncOpError::new(500, "display metrics unavailable: no display".to_string())
+            })?;
+            Ok(display_to_json(display))
+        }
+        "getDisplayMatching" => {
+            let rect = require_rect(payload, &op)?;
+            let displays = read_displays()?;
+            let display = matching_display(&displays, rect).ok_or_else(|| {
+                SyncOpError::new(500, "display metrics unavailable: no display".to_string())
+            })?;
+            Ok(display_to_json(display))
+        }
+        "dipToScreenPoint" | "screenToDipPoint" => {
+            let point = require_point(payload, &op)?;
+            let displays = read_displays()?;
+            let to_dip = sub == "screenToDipPoint";
+            let display = owning_display(&displays, point, to_dip).ok_or_else(|| {
+                SyncOpError::new(500, "display metrics unavailable: no display".to_string())
+            })?;
+            Ok(point_to_json(if to_dip {
+                screen_to_dip_point(display, point)
+            } else {
+                dip_to_screen_point(display, point)
+            }))
+        }
+        "dipToScreenRect" | "screenToDipRect" => {
+            let rect = require_rect(payload, &op)?;
+            let displays = read_displays()?;
+            let to_dip = sub == "screenToDipRect";
+            let display = owning_display(
+                &displays,
+                Point {
+                    x: rect.x,
+                    y: rect.y,
+                },
+                to_dip,
+            )
+            .ok_or_else(|| {
+                SyncOpError::new(500, "display metrics unavailable: no display".to_string())
+            })?;
+            Ok(rect_to_json(if to_dip {
+                screen_to_dip_rect(display, rect)
+            } else {
+                dip_to_screen_rect(display, rect)
+            }))
+        }
+        _ => Err(SyncOpError::not_found(format!("unknown display op: {op}"))),
+    }
+}
+
+/// The display that owns `point` for a conversion in the requested space.
+///
+/// A DIP point belongs to the display whose bounds contain it (or the nearest one). A physical-pixel point
+/// belongs to the display whose inverse mapping places it inside — or nearest to — its own DIP bounds, so
+/// the two directions agree on the owning display.
+fn owning_display(
+    displays: &[aitools_native::display::DisplayInfo],
+    point: aitools_native::display::Point,
+    point_is_screen: bool,
+) -> Option<&aitools_native::display::DisplayInfo> {
+    use aitools_native::display::{nearest_display, screen_to_dip_point};
+
+    if !point_is_screen {
+        return nearest_display(displays, point);
+    }
+    let mut best: Option<(&aitools_native::display::DisplayInfo, f64)> = None;
+    for display in displays {
+        let mapped = screen_to_dip_point(display, point);
+        let distance = display.bounds.distance_to(mapped);
+        let better = match best {
+            None => true,
+            Some((_, best_distance)) => distance < best_distance,
+        };
+        if better {
+            best = Some((display, distance));
+        }
+    }
+    best.map(|(display, _)| display)
+}
+
+/// Encodes PNG bytes as the Base64 Data URL `getFileIcon` answers.
+fn png_data_url(png: &[u8]) -> String {
+    format!("data:image/png;base64,{}", BASE64_STANDARD.encode(png))
+}
+
+/// Keeps the file-icon cache bounded by dropping the oldest entries beyond `max_entries`.
+///
+/// Pruning is best effort: an unreadable directory or an undeletable entry is ignored.
+fn prune_icon_cache(dir: &Path, max_entries: usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(std::time::SystemTime, std::path::PathBuf)> = entries
+        .filter_map(std::result::Result::ok)
+        .filter_map(|entry| {
+            let metadata = entry.metadata().ok()?;
+            if !metadata.is_file() {
+                return None;
+            }
+            Some((metadata.modified().ok()?, entry.path()))
+        })
+        .collect();
+    if files.len() <= max_entries {
+        return;
+    }
+    files.sort_by_key(|(modified, _)| *modified);
+    let excess = files.len() - max_entries;
+    for (_, path) in files.into_iter().take(excess) {
+        if let Err(err) = std::fs::remove_file(&path) {
+            tracing::debug!(error = %err, path = %path.display(), "file icon cache prune failed");
+        }
+    }
+}
+
+/// Maps a host webview label to the uTools `getWindowType()` vocabulary (`SPEC-015-R6e`).
+///
+/// The host window model is: `main` is the launcher search window, and every plugin page runs in its own
+/// detached `plugin-<id>` window (never inside `main`). No custom plugin-created window exists, so
+/// `"custom"` is never returned; an unknown label yields `None` instead of a fabricated answer.
+pub(crate) fn window_type_for_caller_label(label: &str) -> Option<&'static str> {
+    if label == "main" {
+        return Some("main");
+    }
+    let plugin_id = label.strip_prefix("plugin-")?;
+    if plugin_id.is_empty() || plugin_id.contains('/') {
+        return None;
+    }
+    Some("detach")
 }
 
 fn resolve_known_path(name: &str) -> String {

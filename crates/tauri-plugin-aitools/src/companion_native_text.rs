@@ -99,6 +99,7 @@ impl PluginSessionManager {
         trace_id: &'a str,
         route: NativeRoute,
     ) -> crate::Result<NativeText<'a>> {
+        let _permit = self.plugin_enablement.enter(plugin)?;
         let unsupported =
             || PluginError::InvalidInput("no supported native companion route".into());
         if installed.wasm_entry.is_some() {

@@ -17,6 +17,8 @@ Default permissions for the aitools Tauri plugin
 - `allow-search-list-mode`
 - `allow-select-list-item`
 - `allow-sync-ztools-dir`
+- `allow-indexed-plugin-catalog`
+- `allow-set-indexed-plugin-enabled`
 - `allow-submit-agent-prompt`
 - `allow-run-agent-dag`
 - `allow-resolve-hitl-step`
@@ -350,6 +352,32 @@ Enables the featured_home_items command without any pre-configured scope.
 <td>
 
 Denies the featured_home_items command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aitools:allow-indexed-plugin-catalog`
+
+</td>
+<td>
+
+Enables the indexed_plugin_catalog command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aitools:deny-indexed-plugin-catalog`
+
+</td>
+<td>
+
+Denies the indexed_plugin_catalog command without any pre-configured scope.
 
 </td>
 </tr>
@@ -714,6 +742,32 @@ Enables the select_main_push command without any pre-configured scope.
 <td>
 
 Denies the select_main_push command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aitools:allow-set-indexed-plugin-enabled`
+
+</td>
+<td>
+
+Enables the set_indexed_plugin_enabled command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`aitools:deny-set-indexed-plugin-enabled`
+
+</td>
+<td>
+
+Denies the set_indexed_plugin_enabled command without any pre-configured scope.
 
 </td>
 </tr>

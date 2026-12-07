@@ -193,6 +193,17 @@ impl PluginSessionManager {
         };
         let mut out = Vec::new();
         let platform = current_ztools_platform();
+        let (disabled, sources) = match self.plugin_enablement.lock() {
+            Ok(state) => (
+                state
+                    .disabled
+                    .difference(&state.builtin)
+                    .cloned()
+                    .collect::<std::collections::HashSet<_>>(),
+                state.sources.clone(),
+            ),
+            Err(_) => return out,
+        };
         let dynamic = self.dynamic_features.read().ok();
         let Ok(plugins) = self.loaded_plugins.read() else {
             return out;
@@ -200,6 +211,13 @@ impl PluginSessionManager {
         let mut ids: Vec<&String> = plugins.keys().collect();
         ids.sort();
         for id in ids {
+            if disabled.contains(id)
+                || sources
+                    .get(id)
+                    .is_none_or(|stamp| !stamp.metadata_matches())
+            {
+                continue;
+            }
             let plugin = &plugins[id];
             let mut features: Vec<(String, Vec<Cmd>)> = plugin
                 .to_feature_entries_for_platform(Some(platform))
@@ -285,12 +303,19 @@ impl PluginSessionManager {
                 let _span =
                     info_span!("main_push", %trace_id, plugin_id = %candidate.plugin_id).entered();
                 let items = (|| {
+                    let _permit = me.plugin_enablement.enter(&candidate.plugin_id).ok()?;
+                    if !me.source_current(&candidate.plugin_id) {
+                        return None;
+                    }
                     let action = json!({
                         "code": candidate.feature_code,
                         "type": candidate.cmd_type,
                         "payload": payload,
                     });
                     let value = me.main_push_value(&candidate, &action, deadline)?;
+                    if !me.source_current(&candidate.plugin_id) {
+                        return None;
+                    }
                     let root = me.loaded_plugin(&candidate.plugin_id)?.root_dir;
                     Some(normalize_items(&value, &root, |path| {
                         me.mounts.register_icon(path)
@@ -308,29 +333,42 @@ impl PluginSessionManager {
         }
         drop(tx);
         let results = collect_until(&rx, candidates.len(), deadline);
-        let index = self.search_index.read().ok();
-        candidates
+        let accepted: Vec<_> = candidates
             .into_iter()
             .zip(results)
             .filter_map(|(candidate, items)| {
                 let items = items.filter(|items| !items.is_empty())?;
+                let permit = self.plugin_enablement.enter(&candidate.plugin_id).ok()?;
+                if !self.source_current(&candidate.plugin_id) {
+                    return None;
+                }
+                Some((candidate, items, permit))
+            })
+            .collect();
+        let index = self.search_index.read().ok();
+        let groups = accepted
+            .iter()
+            .map(|(candidate, items, _permit)| {
                 let meta = index
                     .as_ref()
                     .and_then(|i| i.feature_meta(&candidate.plugin_id, &candidate.feature_code));
-                Some(MainPushGroup {
+                MainPushGroup {
                     plugin_name: meta
                         .as_ref()
                         .map(|m| m.plugin_name.clone())
                         .unwrap_or_default(),
                     explain: meta.as_ref().map(|m| m.explain.clone()).unwrap_or_default(),
                     icon: meta.and_then(|m| m.icon),
-                    plugin_id: candidate.plugin_id,
-                    feature_code: candidate.feature_code,
+                    plugin_id: candidate.plugin_id.clone(),
+                    feature_code: candidate.feature_code.clone(),
                     cmd_type: candidate.cmd_type,
-                    items,
-                })
+                    items: items.clone(),
+                }
             })
-            .collect()
+            .collect();
+        drop(index);
+        drop(accepted);
+        groups
     }
 
     /// Calls only the select callback; `Ok(true)` means the launcher should enter the feature.
@@ -351,6 +389,11 @@ impl PluginSessionManager {
             return Err(PluginError::InvalidInput(format!(
                 "unknown cmd type '{cmd_type}'"
             )));
+        }
+        if !self.source_current(plugin_id) {
+            return Err(PluginError::InvalidInput(
+                "plugin source is unavailable".into(),
+            ));
         }
         let declared = self.loaded_plugin(plugin_id).is_some_and(|plugin| {
             plugin
@@ -377,13 +420,21 @@ impl PluginSessionManager {
         let plugin = plugin_id.to_owned();
         let (tx, rx) = mpsc::channel();
         let worker = move || {
+            let Ok(_permit) = me.plugin_enablement.enter(&plugin) else {
+                let _ = tx.send((0, false));
+                return;
+            };
+            if !me.source_current(&plugin) {
+                let _ = tx.send((0, false));
+                return;
+            }
             let enter = match me.get_or_load_preload_session(&plugin) {
                 Ok((runtime, info)) if info.has_on_main_push => runtime
                     .main_push_select(&data)
                     .is_ok_and(|value| value == Value::Bool(true)),
                 _ => me.select_page_main_push(&plugin, &data),
             };
-            let _ = tx.send((0, enter));
+            let _ = tx.send((0, enter && me.source_current(&plugin)));
         };
         std::thread::Builder::new()
             .name("main-push-select".into())

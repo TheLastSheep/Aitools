@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-indexed-plugin-catalog"
+description = "Enables the indexed_plugin_catalog command without any pre-configured scope."
+commands.allow = ["indexed_plugin_catalog"]
+
+[[permission]]
+identifier = "deny-indexed-plugin-catalog"
+description = "Denies the indexed_plugin_catalog command without any pre-configured scope."
+commands.deny = ["indexed_plugin_catalog"]

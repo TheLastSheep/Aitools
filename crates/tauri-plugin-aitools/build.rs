@@ -14,6 +14,8 @@ const COMMANDS: &[&str] = &[
     "search_list_mode",
     "select_list_item",
     "sync_ztools_dir",
+    "indexed_plugin_catalog",
+    "set_indexed_plugin_enabled",
     "submit_agent_prompt",
     "run_agent_dag",
     "resolve_hitl_step",
