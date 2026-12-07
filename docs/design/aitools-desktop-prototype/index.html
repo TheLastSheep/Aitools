@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>aitools · 桌面交互方案</title>
+  <link rel="icon" href="assets/aitools.png">
+  <link rel="stylesheet" href="assets/icons.css">
+  <link rel="stylesheet" href="styles.css">
+  <script src="prototype.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="bar-inner">
+      <div class="branding"><img src="assets/aitools.png" alt="" width="30" height="30"><strong>aitools</strong><span>桌面交互方案</span></div>
+      <button id="theme" class="icon-button" aria-label="切换深色主题" aria-pressed="false"><i class="icon i-moon-stars" aria-hidden="true"></i></button>
+    </div>
+  </header>
+
+  <main class="review">
+    <aside class="guide">
+      <h1>体验原型</h1>
+      <nav class="scenarios" aria-label="体验场景">
+        <button data-scene="search" aria-current="true"><i class="icon i-search" aria-hidden="true"></i><span><strong>启动器</strong><small>搜索与快捷选择</small></span></button>
+        <button data-scene="attachment"><i class="icon i-paperclip" aria-hidden="true"></i><span><strong>附件筛选</strong><small>全拼与首字母</small></span></button>
+        <button data-scene="agent"><i class="icon i-stars" aria-hidden="true"></i><span><strong>Agent 工作区</strong><small>计划、确认与结果</small></span></button>
+        <button data-scene="plugins"><i class="icon i-puzzle" aria-hidden="true"></i><span><strong>插件管理</strong><small>可用性和权限</small></span></button>
+      </nav>
+      <div id="scenario-note" class="scenario-note">输入命令名，按方向键选择，再按 Enter 打开。</div>
+    </aside>
+
+    <section class="stage" aria-labelledby="scene-title">
+      <header class="stage-bar"><div><span class="stage-breadcrumb">桌面</span><i class="icon i-chevron-right" aria-hidden="true"></i><h2 id="scene-title">启动器</h2></div><button id="reset" class="button button-quiet"><i class="icon i-arrow-clockwise" aria-hidden="true"></i>重置示例</button></header>
+      <div class="stage-content">
+        <section id="launcher" class="window launcher" aria-label="桌面启动器">
+          <div class="query-bar">
+            <i class="icon i-search query-icon" aria-hidden="true"></i>
+            <label class="sr-only" for="query">搜索命令</label>
+            <input id="query" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="commands" inputmode="search" autocomplete="off" spellcheck="false" value="json" placeholder="搜索应用、插件或指令">
+            <button id="open-agent" class="button agent-entry"><i class="icon i-stars" aria-hidden="true"></i>Agent <kbd>Tab</kbd></button>
+            <button id="open-settings" class="icon-button settings-entry" aria-label="打开插件管理"><i class="icon i-sliders2" aria-hidden="true"></i></button>
+          </div>
+          <div id="attachment-area" class="attachment-area" hidden>
+            <div class="attachment-line"><span class="attachment-pill"><i id="attachment-icon" class="icon i-image" aria-hidden="true"></i><span id="attachment-title"></span><button id="remove-attachment" class="icon-button" aria-label="移除附件"><i class="icon i-x-lg" aria-hidden="true"></i></button></span><span id="attachment-meta" class="muted"></span></div>
+            <div class="fixture-picker" aria-label="附件示例"><button data-fixture="text" aria-pressed="false">文本</button><button data-fixture="file" aria-pressed="false">文件</button><button data-fixture="image" aria-pressed="true">图片</button></div>
+          </div>
+          <div class="command-area">
+            <div class="section-line"><h3 id="command-title">搜索结果</h3><span id="command-count" class="muted" role="status"></span></div>
+            <div id="commands" role="listbox" aria-label="匹配命令"></div>
+            <div id="no-results" class="empty" hidden><strong>没有匹配的命令</strong><p id="empty-hint"></p><button id="clear-query" class="button">清除筛选词</button></div>
+          </div>
+          <div id="command-output" class="command-output" hidden><div class="result-text"><i class="icon i-check2" aria-hidden="true"></i><strong id="command-output-title" role="status"></strong><button id="close-preview" class="icon-button" aria-label="关闭结果预览"><i class="icon i-x-lg" aria-hidden="true"></i></button></div><pre id="command-output-body"></pre></div>
+          <div class="window-footer"><span id="launcher-footer-left"><kbd>↑</kbd><kbd>↓</kbd> 移动 <kbd>↵</kbd> 打开</span><span><kbd>Esc</kbd> 返回</span></div>
+        </section>
+
+        <section id="work-area" class="window work-area" aria-label="Agent 工作区" hidden>
+          <header class="pane-heading"><div><button class="icon-button back-to-launcher" aria-label="返回启动器"><i class="icon i-arrow-left" aria-hidden="true"></i></button><h3>Agent 工作区</h3></div><span class="local-tag"><i class="icon i-shield-check" aria-hidden="true"></i>本地演示</span></header>
+          <div class="workspace-body">
+            <div class="task-input"><label for="objective">任务</label><textarea id="objective" rows="2">整理验收笔记，保存摘要并发送到设计评审群。</textarea><div class="task-context"><span id="task-file" class="context-chip"><i id="task-source-icon" class="icon i-file-earmark-text" aria-hidden="true"></i><span id="task-source-name">验收笔记.md</span><button id="remove-task-file" class="icon-button" aria-label="移除任务附件"><i class="icon i-x-lg" aria-hidden="true"></i></button></span><button id="restore-task-file" class="button button-quiet" hidden>添加验收笔记</button><button id="generate-plan" class="button primary">查看计划 <i class="icon i-arrow-right" aria-hidden="true"></i></button></div></div>
+            <section id="task-plan" aria-labelledby="plan-title" hidden>
+              <div class="section-line"><h4 id="plan-title">执行计划</h4><button id="start-plan" class="button primary">开始执行</button></div>
+              <ol class="steps">
+                <li><i class="icon i-file-earmark-text" aria-hidden="true"></i><div><strong>提取要点</strong><small id="step-source">读取已选笔记</small></div><span id="step-read" class="step-status">待读取</span></li>
+                <li><i class="icon i-folder-check" aria-hidden="true"></i><div><strong>保存摘要</strong><small>桌面 / 发布验收摘要.md</small></div><span id="step-save" class="step-status">需确认</span></li>
+                <li><i class="icon i-arrow-up-right" aria-hidden="true"></i><div><strong>发送到设计评审群</strong><small>发送前逐次确认</small></div><span id="step-send" class="step-status">需确认</span></li>
+              </ol>
+            </section>
+            <section id="approval" class="approval" aria-labelledby="approval-title" hidden>
+              <header><i class="icon i-shield-check" aria-hidden="true"></i><h4 id="approval-title" tabindex="-1"></h4><span id="approval-clock" class="muted"></span></header>
+              <p id="approval-target"></p><pre id="approval-preview"></pre>
+              <div class="approval-actions"><button id="decline" class="button">拒绝</button><button id="approve" class="button primary"></button></div>
+            </section>
+            <section id="task-result" class="task-result" aria-labelledby="result-title" hidden>
+              <h4 id="result-title" tabindex="-1"></h4><p id="result-detail"></p><div class="result-actions"><button id="show-summary" class="button">查看摘要</button><button class="button back-to-launcher">返回启动器</button></div><pre id="summary-content" hidden></pre>
+            </section>
+          </div>
+          <div class="window-footer" id="task-feedback" role="status">可先检查任务、输入和执行计划。</div>
+        </section>
+
+        <section id="plugin-area" class="window plugin-area" aria-label="插件管理" hidden>
+          <header class="pane-heading"><div><button class="icon-button back-to-launcher" aria-label="返回启动器"><i class="icon i-arrow-left" aria-hidden="true"></i></button><h3>插件管理</h3></div><button id="rescan" class="button"><i class="icon i-arrow-clockwise" aria-hidden="true"></i>重新扫描</button></header>
+          <div class="plugin-layout">
+            <div class="plugin-catalog"><label class="inline-search"><i class="icon i-search" aria-hidden="true"></i><span class="sr-only">筛选插件</span><input id="plugin-query" placeholder="查找插件" autocomplete="off"></label><div id="plugin-list" role="group" aria-label="已索引插件"></div></div>
+            <section id="plugin-detail" class="plugin-detail" aria-live="polite"></section>
+          </div>
+          <div id="plugin-feedback" class="window-footer" role="status">已索引 3 个示例插件。</div>
+        </section>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

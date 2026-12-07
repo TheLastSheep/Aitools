@@ -1,0 +1,36 @@
+@font-face{font-family:bi;src:url(bootstrap-icons.woff2) format("woff2");font-display:block}
+.icon::before{font:normal normal 1em/1 bi;display:block}
+.i-chevron-right::before{content:"\f285"}
+.i-arrow-up-right::before{content:"\f144"}
+.i-search::before{content:"\f52a"}
+.i-sun::before{content:"\f5a2"}
+.i-moon-stars::before{content:"\f496"}
+.i-window::before{content:"\f620"}
+.i-paperclip::before{content:"\f4b3"}
+.i-stars::before{content:"\f589"}
+.i-puzzle::before{content:"\f503"}
+.i-arrow-right::before{content:"\f138"}
+.i-braces::before{content:"\f1c9"}
+.i-clock::before{content:"\f293"}
+.i-clipboard::before{content:"\f290"}
+.i-translate::before{content:"\f658"}
+.i-image::before{content:"\f42a"}
+.i-folder2-open::before{content:"\f3d8"}
+.i-file-earmark-text::before{content:"\f38b"}
+.i-command::before{content:"\f2cf"}
+.i-arrow-return-left::before{content:"\f131"}
+.i-x-lg::before{content:"\f659"}
+.i-check2::before{content:"\f272"}
+.i-shield-check::before{content:"\f52f"}
+.i-arrow-down::before{content:"\f128"}
+.i-arrow-up::before{content:"\f148"}
+.i-sliders2::before{content:"\f789"}
+.i-dot::before{content:"\f309"}
+.i-arrow-left::before{content:"\f12f"}
+.i-copy::before{content:"\f759"}
+.i-arrow-clockwise::before{content:"\f116"}
+.i-exclamation-triangle::before{content:"\f33b"}
+.i-three-dots::before{content:"\f5d4"}
+.i-slash-circle::before{content:"\f567"}
+.i-folder-check::before{content:"\f3d0"}
+.i-box-arrow-up-right::before{content:"\f1c5"}
