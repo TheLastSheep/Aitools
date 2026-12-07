@@ -30,6 +30,8 @@ pub struct FeatureSearchIndex {
     pub(super) entries: Vec<IndexedFeature>,
     pub(super) media_regex: media_regex::MediaRegexBank,
     pub(super) text_regex: typed_text_regex::TypedTextRegexBank,
+    pub(super) fixed_text_labels: HashMap<(usize, usize), Box<str>>,
+    pub(super) fixed_text_revision: u32,
 }
 
 #[derive(Debug, Clone)]
@@ -45,6 +47,17 @@ pub(super) struct IndexedFeature {
     pub(super) cmds: Vec<IndexedCmd>,
 }
 
+impl IndexedFeature {
+    pub(super) fn metadata(&self, label: &str) -> FeatureMeta {
+        FeatureMeta {
+            label: label.to_owned(),
+            plugin_name: self.plugin_name.clone(),
+            icon: self.icon.clone(),
+            explain: self.explain.clone(),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(super) enum IndexedCmd {
     Text(LiteralAlias),
@@ -58,11 +71,14 @@ pub(super) enum IndexedCmd {
         min_length: u32,
         max_length: u32,
     },
-    Img,
+    Img {
+        label: Option<String>,
+    },
     Files {
         rule: Arc<media_content::FilesRule>,
         min_length: u32,
         max_length: u32,
+        label: Option<Box<str>>,
     },
     Window,
 }
@@ -106,15 +122,32 @@ impl FeatureSearchIndex {
     /// Looks up display metadata for `(plugin_id, feature_code)`.
     #[must_use]
     pub fn feature_meta(&self, plugin_id: &str, feature_code: &str) -> Option<FeatureMeta> {
+        self.find_feature(plugin_id, feature_code)
+            .map(|feature| feature.metadata(&feature.label))
+    }
+
+    /// Resolves display metadata for a search match, including its typed image label.
+    #[must_use]
+    pub fn feature_meta_for_match(&self, result: &MatchResult) -> Option<FeatureMeta> {
+        if result.match_type != "img" {
+            return self.feature_meta(&result.plugin_id, &result.feature_code);
+        }
+        let feature = self.find_feature(&result.plugin_id, &result.feature_code)?;
+        let label = feature
+            .cmds
+            .iter()
+            .find_map(|command| match command {
+                IndexedCmd::Img { label } => label.as_deref(),
+                _ => None,
+            })
+            .unwrap_or(&feature.label);
+        Some(feature.metadata(label))
+    }
+
+    fn find_feature(&self, plugin_id: &str, feature_code: &str) -> Option<&IndexedFeature> {
         self.entries
             .iter()
-            .find(|e| e.plugin_id == plugin_id && e.code == feature_code)
-            .map(|e| FeatureMeta {
-                label: e.label.clone(),
-                plugin_name: e.plugin_name.clone(),
-                icon: e.icon.clone(),
-                explain: e.explain.clone(),
-            })
+            .find(|entry| entry.plugin_id == plugin_id && entry.code == feature_code)
     }
 
     fn build_with_text_regex(
@@ -150,11 +183,22 @@ impl FeatureSearchIndex {
                                 min_length: typed.length.unwrap_or(1),
                                 max_length: typed.max_length.unwrap_or(10_000),
                             },
-                            CmdType::Img => IndexedCmd::Img,
+                            CmdType::Img => IndexedCmd::Img {
+                                label: typed
+                                    .label
+                                    .as_ref()
+                                    .filter(|label| !label.trim().is_empty())
+                                    .cloned(),
+                            },
                             CmdType::Files => IndexedCmd::Files {
                                 rule: media_content::indexed_rule(typed, &mut file_rules),
                                 min_length: typed.length.unwrap_or(1),
                                 max_length: typed.max_length.unwrap_or(10_000),
+                                label: typed
+                                    .label
+                                    .as_deref()
+                                    .filter(|label| !label.trim().is_empty())
+                                    .map(Box::from),
                             },
                             CmdType::Window => IndexedCmd::Window,
                         },
@@ -180,6 +224,8 @@ impl FeatureSearchIndex {
             entries,
             media_regex,
             text_regex,
+            fixed_text_labels: text_content::indexed_labels(features),
+            fixed_text_revision: text_content::next_index_revision()?,
         })
     }
 
@@ -250,7 +296,7 @@ impl FeatureSearchIndex {
                             None
                         }
                     }
-                    IndexedCmd::Img | IndexedCmd::Files { .. } | IndexedCmd::Window => None,
+                    IndexedCmd::Img { .. } | IndexedCmd::Files { .. } | IndexedCmd::Window => None,
                 };
 
                 if let Some((score, match_type)) = matched {

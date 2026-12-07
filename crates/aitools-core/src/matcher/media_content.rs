@@ -167,6 +167,26 @@ impl FeatureSearchIndex {
     /// Returns [`crate::AitoolsError::Plugin`] if any [`MediaFile`] has invalid metadata, or
     /// [`crate::AitoolsError::BudgetExceeded`] if file counts or regex work exceed `SPEC-005` limits.
     pub fn search_file_content(&self, files: &[MediaFile]) -> crate::Result<Vec<MatchResult>> {
+        self.file_matches(files, |hit, _| hit)
+    }
+
+    /// Returns each matching feature and the label of its first matching file rule.
+    /// A missing label leaves the caller's normal feature label in place.
+    ///
+    /// # Errors
+    /// Returns the same input validation and work budget errors as [Self::search_file_content].
+    pub fn search_file_content_with_labels(
+        &self,
+        files: &[MediaFile],
+    ) -> crate::Result<Vec<(MatchResult, Option<&str>)>> {
+        self.file_matches(files, |hit, label| (hit, label))
+    }
+
+    fn file_matches<'index, T>(
+        &'index self,
+        files: &[MediaFile],
+        project: impl FnMut(MatchResult, Option<&'index str>) -> T,
+    ) -> crate::Result<Vec<T>> {
         validate_files(files)?;
         if files.is_empty() {
             return Ok(Vec::new());
@@ -179,6 +199,7 @@ impl FeatureSearchIndex {
                     rule,
                     min_length,
                     max_length,
+                    ..
                 } = cmd
                 {
                     if files.len() >= *min_length as usize && files.len() <= *max_length as usize {
@@ -229,35 +250,49 @@ impl FeatureSearchIndex {
                 (key, matched)
             })
             .collect::<HashMap<_, _>>();
-        let matches = self.media_matches(SCORE_FILES, "files", |cmd| match cmd {
-            IndexedCmd::Files {
-                rule,
-                min_length,
-                max_length,
-            } if files.len() >= *min_length as usize && files.len() <= *max_length as usize => {
-                evaluated.get(&Arc::as_ptr(rule)).copied().unwrap_or(false)
-            }
-            _ => false,
-        });
-        Ok(matches)
+        Ok(self.media_matches(
+            SCORE_FILES,
+            "files",
+            |cmd| match cmd {
+                IndexedCmd::Files {
+                    rule,
+                    min_length,
+                    max_length,
+                    label,
+                } if files.len() >= *min_length as usize
+                    && files.len() <= *max_length as usize
+                    && evaluated.get(&Arc::as_ptr(rule)) == Some(&true) =>
+                {
+                    Some(label.as_deref())
+                }
+                _ => None,
+            },
+            project,
+        ))
     }
 
     pub fn search_image_content(&self) -> Vec<MatchResult> {
-        self.media_matches(SCORE_IMG, "img", |cmd| matches!(cmd, IndexedCmd::Img))
+        self.media_matches(
+            SCORE_IMG,
+            "img",
+            |cmd| matches!(cmd, IndexedCmd::Img { .. }).then_some(()),
+            |hit, ()| hit,
+        )
     }
 
-    fn media_matches(
-        &self,
+    fn media_matches<'index, M, T>(
+        &'index self,
         score: i32,
         kind: &'static str,
-        mut matches: impl FnMut(&IndexedCmd) -> bool,
-    ) -> Vec<MatchResult> {
+        mut match_command: impl FnMut(&'index IndexedCmd) -> Option<M>,
+        mut project: impl FnMut(MatchResult, M) -> T,
+    ) -> Vec<T> {
         let mut scored = self
             .entries
             .iter()
-            .filter(|feature| feature.cmds.iter().any(&mut matches))
-            .map(|feature| {
-                (
+            .filter_map(|feature| {
+                let command = feature.cmds.iter().find_map(&mut match_command)?;
+                Some((
                     feature.priority,
                     MatchResult {
                         feature_code: feature.code.clone(),
@@ -265,15 +300,19 @@ impl FeatureSearchIndex {
                         score,
                         match_type: kind,
                     },
-                )
+                    command,
+                ))
             })
             .collect::<Vec<_>>();
-        scored.sort_unstable_by(|(pa, a), (pb, b)| {
+        scored.sort_unstable_by(|(pa, a, _), (pb, b, _)| {
             b.score
                 .cmp(&a.score)
                 .then_with(|| pb.cmp(pa))
                 .then_with(|| a.feature_code.cmp(&b.feature_code))
         });
-        scored.into_iter().map(|(_, result)| result).collect()
+        scored
+            .into_iter()
+            .map(|(_, hit, command)| project(hit, command))
+            .collect()
     }
 }

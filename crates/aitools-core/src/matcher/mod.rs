@@ -16,6 +16,7 @@ pub const SCORE_FUZZY: i32 = 20;
 
 mod index;
 mod js_regex_digits;
+mod label_pinyin;
 mod literal_alias;
 mod media_content;
 mod media_regex;
@@ -27,11 +28,13 @@ mod typed_text_prepare;
 mod typed_text_regex;
 
 pub use index::{FeatureMeta, FeatureSearchIndex};
+pub use label_pinyin::LabelPinyin;
 pub use literal_alias::LiteralAliasHit;
 pub use media_content::{
     validate_files, MediaFile, MAX_MEDIA_FILES, MAX_MEDIA_PATH_BYTES, MAX_MEDIA_PATH_TOTAL_BYTES,
     MAX_MEDIA_RULE_NAME_BYTES, MAX_MEDIA_RULE_NAME_WORK,
 };
+pub use text_content::{FixedTextRuleMatch, FixedTextRuleRef};
 pub use typed_text_regex::MAX_TYPED_TEXT_REGEX_WORK;
 
 /// Scored match returned by `FeatureSearchIndex`.
