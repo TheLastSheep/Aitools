@@ -47,3 +47,12 @@ Record evidence when a test, benchmark, or manual check completes, not just at f
 - `SPEC-016` — Desktop host wiring, `aitools:guest-sandbox` capability split, Keychain HTTPS/SSE AI broker & streaming agent DAG
 - `SPEC-017` — Production Svelte launcher UI/UX, WCAG 2.2 AA theme tokens, CJK IME guard & CSP-compliant built-in plugins
 - `SPEC-018` — TBox mobile companion: desktop/mobile role split, Pro entitlement & North Star, A/B/C plugin grading via `targets`, shared-crate boundary, LAN pairing relay draft & store compliance gates
+- `SPEC-019` — Input injection: paste-and-hide, mouse simulation, drag & typed-string approximation — all `501` until Accessibility-gated native injection exists
+- `SPEC-020` — Scheduled tasks: `onSchedule`/`requestSchedule`/`getSchedules`/`removeSchedule` — no scheduler, structured `501`, never fake empty lists
+- `SPEC-021` — Per-command global hotkeys (`redirectHotKeySetting`, `getCmdHotKey`) — no hotkey editor, structured `501`, never `null`
+- `SPEC-022` — Trash & recycle bin: filesystem-move degradation rejected (no Put Back, cross-volume & symlink hazards); future `NSFileManager.trashItem`
+- `SPEC-023` — Screen capture & color pick: ScreenCaptureKit/TCC prerequisites; `screenCapture`/`captureDisplay`/`screenColorPick`/`desktopCaptureSources` `501`
+- `SPEC-024` — Plugin local-data & temp directories: layout/quota/cleanup/migration contract missing; `getPluginLocalDataPath`/`getPluginTempPath` `501`
+- `SPEC-025` — Custom browser window & parent messaging: multi-window label binding undecided; `createBrowserWindow`/`sendToParent` `501`
+- `SPEC-026` — Media processing (`sharp`, `runFFmpeg`): arbitrary process/image-pipeline risk; `501`
+- `SPEC-027` — uBrowser management & automation: SSRF, cookie isolation, download paths, lifecycle, caller binding — not implemented; automation scope throws immediately

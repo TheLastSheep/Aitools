@@ -59,7 +59,7 @@
 
 方法：官方基线为 `utools-api-types@8.0.0` 的 `utools.api.d.ts`（用 TypeScript compiler API 解析，仅取唯一成员名）；被测对象是 `crates/aitools-js-bridge/src/shim.rs` 的 `TRIPLE_GLOBAL_SHIM_JS`，在隔离 vm 上下文中执行；宿主通道 `__aitools_sync_call__` 换成记录型假实现（返回 null）。不执行任何插件代码，不接触真实宿主、文件系统或网络。Promise 成员先排空微任务再判定。
 
-| 分组 | 成员数 | 已接宿主通道 | 缺失 | 本地注册器 | 空实现 | 先做参数校验 |
+| 分组 | 成员数 | 已接宿主通道 | 缺失（batch8 探针） | 本地注册器 | 空实现 | 先做参数校验 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `utools.*` | 91 | 57 | 27 | 4 | 2 | 1 |
 | `utools.db.*` | 9 | 5 | 1 | 0 | 0 | 3 |
@@ -68,15 +68,15 @@
 | `utools.ubrowser.*` | 35 | 0 | 35 | 0 | 0 | 0 |
 | 合计 | 147 | 70 | 64 | 4 | 2 | 7 |
 
-上表是**三个实现批次之后**重跑探针的结果（证据见会话 `verification/batch8/`，方法与 `batch5` 完全相同，只把 shim 换成当前 `shim.rs`）。批次前为 66 wired / 68 missing；本阶段实现的 4 个成员（`getWindowType`、`getDisplayMatching`、`screenToDipRect`、`dipToScreenRect`）从"缺失"变为"已接宿主通道"。
+上表是**三个实现批次之后**重跑探针的结果（证据见会话 `verification/batch8/`，方法与 `batch5` 完全相同，只把 shim 换成当前 `shim.rs`）。批次前为 66 wired / 68 missing；本阶段实现的 4 个成员（`getWindowType`、`getDisplayMatching`、`screenToDipRect`、`dipToScreenRect`）从“缺失”变为“已接宿主通道”。**2026-12-07 的能力注册表批次没有重跑该探针**：64 个 batch8 缺失成员现在在 shim 中全部是结构化失败桩（`capability_unavailable` + `spec` + `member`），因此不再以 `undefined` 出现，但**仍然没有宿主 op，也没有实现官方语义**；“缺失 64”一列保留 batch8 的语义（无宿主通道），不是“现有函数数”。
 
 - 四个全局（`aitools` / `ztools` / `utools` / `rubick`）是同一对象且已冻结；`utools.db` 与 `utools.db.promises` 也已冻结。
 - 空实现（真正的桩）：`onDbPull`（函数体为空）、`getUser`（不触达宿主，直接返回 null）。
 - 本地注册器（设计如此）：`onPluginReady` / `onPluginEnter` / `onPluginOut` / `onPluginDetach`。
 - 先做参数校验（实现存在，无参调用未触达宿主）：`registerTool`、`db.put`、`db.remove`、`db.postAttachment` 及三个 `db.promises.*` 对应成员。
-- 缺失的 64 个成员在仓库内**没有对应宿主 op**（全仓检索无匹配），因此保持缺失，不从相邻宿主 op 近似。本阶段补齐的是 4 个缺失成员（`getWindowType`、`getDisplayMatching`、`screenToDipRect`、`dipToScreenRect`）与 10 个"已接通道但不成立"的成员（`getFileIcon` / `getFileIconAsync`、六个显示器成员、两个 `findInPage` 系列）；`getFileIconAsync` 与 `getFileIcon` 走同一 `system/getFileIcon`（**SPEC-015-R6d**：返回 Promise，宿主失败时 reject 而非同步抛出），现在宿主真正返回图标（**SPEC-015-R6g**）。
+- 缺失的 64 个成员在仓库内**没有对应宿主 op**（全仓检索无匹配），因此保持缺失，不从相邻宿主 op 近似。2026-12-07 起这 64 个成员全部注册为结构化失败桩（`SPEC-016-R4b`）：调用时抛出 `capability_unavailable`，带 `spec`、`member` 与 `nextStep`，但能力本身仍未实现。本阶段补齐的是 4 个缺失成员（`getWindowType`、`getDisplayMatching`、`screenToDipRect`、`dipToScreenRect`）与 10 个"已接通道但不成立"的成员（`getFileIcon` / `getFileIconAsync`、六个显示器成员、两个 `findInPage` 系列）；`getFileIconAsync` 与 `getFileIcon` 走同一 `system/getFileIcon`（**SPEC-015-R6d**：返回 Promise，宿主失败时 reject 而非同步抛出），现在宿主真正返回图标（**SPEC-015-R6g**）。
 - 64 个缺失成员的逐项归类（A 可直接实现 / B 需新增宿主能力或系统权限 / C 确认不做）、两个桩的结论与 `ubrowser` 专项评估，见 [`utools-api-gap-classification.md`](./utools-api-gap-classification.md)。该文件同时记录：A 类为 0，但有 **4 个 B 类成员已在本阶段实现**（不需要新系统权限的部分）。
-- "已接宿主通道"不等于可用：70 个 wired 成员中仍有 **6** 个在真实宿主中不产生官方语义（三个 `simulate*` 是空操作、`screenCapture` 返回剪贴板图片、`hideMainWindowTypeString` 写剪贴板而非模拟输入、`getNativeId` 未哈希且不按插件区分）。批次前的 16 个里有 10 个已真实化（`getFileIcon` / `getFileIconAsync` 由空字符串改为 `NSWorkspace` + UTType 真实图标；六个显示器成员由硬编码/恒等改为 `NSScreen` 真实枚举、真实光标与按显示器原点的可逆换算；`findInPage` / `stopFindInPage` 由"吞掉 404 返回 `false`"改为宿主 501 + shim 显式抛出）。逐条证据见该文件 §7。
+- "已接宿主通道"不等于可用：70 个 wired 成员中仍有 **5** 个在真实宿主中不产生官方语义（三个 `simulate*` 与 `screenCapture` 显式 `501`、`getNativeId` 为不透明哈希但不保证与官方派生一致）。`hideMainWindowTypeString` 原为第 6 项，2026-12-07 已撤销剪贴板近似并收敛为结构化 `501`（`SPEC-019-R3`），不再计入 wired 有效性。批次前的 16 个里有 10 个已真实化（`getFileIcon` / `getFileIconAsync` 由空字符串改为 `NSWorkspace` + UTType 真实图标；六个显示器成员由硬编码/恒等改为 `NSScreen` 真实枚举、真实光标与按显示器原点的可逆换算；`findInPage` / `stopFindInPage` 由"吞掉 404 返回 `false`"改为宿主 501 + shim 显式抛出）。逐条证据见该文件 §7。
 - 缺失清单（64）：`onScheduleTrigger`、`createBrowserWindow`、`sendToParent`、`getPluginLocalDataPath`、`getPluginTempPath`、`shellTrashItem`、`captureDisplay`、`screenColorPick`、`desktopCaptureSources`、`hideMainWindowPasteText`、`hideMainWindowPasteFile`、`hideMainWindowPasteImage`、`startDrag`、`requestSchedule`、`getSchedules`、`removeSchedule`、`simulateMouseDoubleClick`、`simulateMouseRightClick`、`redirectHotKeySetting`、`getCmdHotKey`、`getIdleUBrowsers`、`setUBrowserProxy`、`clearUBrowserCache`、`sharp`、`runFFmpeg`、`isPurchasedUser`、`openPurchase`、`db.replicateStateFromCloud`、`db.promises.replicateStateFromCloud`，以及全部 35 个 `utools.ubrowser.*`。
 
 探针局限（必须与结论一起读）：无参调用不等于语义等价；"已接宿主通道"只证明该成员会把请求发往宿主通道，**不证明返回结构与 uTools 一致**；假宿主返回 null，因此本探针不验证任何真实返回值。

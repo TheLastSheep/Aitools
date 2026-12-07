@@ -52,13 +52,14 @@ pub const TRIPLE_GLOBAL_SHIM_JS: &str = r#"(function() {
         xhr.send(payload === undefined ? '{}' : JSON.stringify(payload));
         if (xhr.status < 200 || xhr.status >= 300) {
             let msg = 'aitools-sync HTTP ' + xhr.status + ' for ' + rawOp;
+            let errBody = null;
             try {
-                const errBody = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+                errBody = xhr.responseText ? JSON.parse(xhr.responseText) : null;
                 if (errBody && (errBody.message || errBody.error)) {
                     msg = String(errBody.message || errBody.error);
                 }
             } catch (_) {}
-            throw new Error(msg);
+            throw decorateSyncError(new Error(msg), errBody);
         }
         if (!xhr.responseText) {
             return null;
@@ -66,7 +67,10 @@ pub const TRIPLE_GLOBAL_SHIM_JS: &str = r#"(function() {
         const parsed = JSON.parse(xhr.responseText);
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
             if (parsed.ok === false) {
-                throw new Error(String(parsed.message || parsed.error || ('aitools-sync failed: ' + rawOp)));
+                throw decorateSyncError(
+                    new Error(String(parsed.message || parsed.error || ('aitools-sync failed: ' + rawOp))),
+                    parsed
+                );
             }
             if (parsed.ok === true && Object.prototype.hasOwnProperty.call(parsed, 'data')) {
                 return parsed.data;
@@ -86,6 +90,131 @@ pub const TRIPLE_GLOBAL_SHIM_JS: &str = r#"(function() {
     function canSyncCall() {
         return typeof globalThis.__aitools_sync_call__ === 'function' &&
             (globalThis.__aitools_sync_call__ !== defaultSyncCall || typeof XMLHttpRequest === 'function');
+    }
+
+    // One registry for every official member this host does not implement (`SPEC-016-R4b`). An absent
+    // member used to surface as "undefined is not a function", which cannot tell a plugin whether the
+    // host lacks the capability or the plugin used the wrong name. Every entry therefore carries the
+    // same machine-readable code plus the SPEC pointer and a next step.
+    const UNAVAILABLE_CAPABILITY_GROUPS = Object.freeze([
+        {
+            spec: 'SPEC-019-R2',
+            nextStep: 'input injection and cross-application paste/drag require macOS Accessibility support',
+            members: [
+                'hideMainWindowPasteText', 'hideMainWindowPasteFile', 'hideMainWindowPasteImage',
+                'simulateMouseDoubleClick', 'simulateMouseRightClick', 'startDrag'
+            ]
+        },
+        {
+            spec: 'SPEC-020-R2',
+            nextStep: 'the host has no scheduler; a scheduling subsystem must be specified first',
+            members: ['onScheduleTrigger', 'requestSchedule', 'getSchedules', 'removeSchedule']
+        },
+        {
+            spec: 'SPEC-021-R2',
+            nextStep: 'the host has no per-command global hotkey store or settings screen',
+            members: ['redirectHotKeySetting', 'getCmdHotKey']
+        },
+        {
+            spec: 'SPEC-022-R2',
+            nextStep: 'trash requires the native NSFileManager trashItem path; filesystem move is not an equivalent fallback',
+            members: ['shellTrashItem']
+        },
+        {
+            spec: 'SPEC-023-R2',
+            nextStep: 'screen capture, color picking and capture sources require the macOS Screen Recording permission',
+            members: ['captureDisplay', 'screenColorPick', 'desktopCaptureSources']
+        },
+        {
+            spec: 'SPEC-024-R2',
+            nextStep: 'per-plugin data and temp directories need a layout, quota and cleanup contract first',
+            members: ['getPluginLocalDataPath', 'getPluginTempPath']
+        },
+        {
+            spec: 'SPEC-025-R2',
+            nextStep: 'the host has one window per plugin; custom windows need their own label and caller checks',
+            members: ['createBrowserWindow', 'sendToParent']
+        },
+        {
+            spec: 'SPEC-026-R2',
+            nextStep: 'image processing and a controlled FFmpeg binary are not part of this host',
+            members: ['sharp', 'runFFmpeg']
+        },
+        {
+            spec: 'SPEC-027-R2',
+            nextStep: 'the uBrowser subsystem has not been specified; no empty or proxy-only shim is provided',
+            members: ['getIdleUBrowsers', 'setUBrowserProxy', 'clearUBrowserCache']
+        },
+        {
+            spec: 'SPEC-016-R4b',
+            nextStep: 'uTools account, purchase and cloud sync are outside this host; no local value is fabricated',
+            members: ['isPurchasedUser', 'openPurchase']
+        }
+    ]);
+
+    const UNAVAILABLE_CAPABILITIES = Object.create(null);
+    for (const group of UNAVAILABLE_CAPABILITY_GROUPS) {
+        for (const member of group.members) {
+            UNAVAILABLE_CAPABILITIES[member] = { spec: group.spec, nextStep: group.nextStep };
+        }
+    }
+
+    const UBROWSER_MEMBERS = Object.freeze([
+        'run', 'goto', 'userAgent', 'viewport', 'device', 'click', 'dblclick', 'mousedown', 'mouseup',
+        'hover', 'press', 'focus', 'input', 'value', 'check', 'scroll', 'file', 'drop', 'paste',
+        'download', 'evaluate', 'css', 'wait', 'when', 'endWhen', 'markdown', 'screenshot', 'pdf',
+        'cookies', 'setCookies', 'removeCookies', 'clearCookies', 'show', 'hide', 'devTools'
+    ]);
+
+    function capabilityError(member, meta) {
+        const spec = (meta && meta.spec) || 'SPEC-016-R4b';
+        const nextStep = (meta && meta.nextStep) || 'this capability is not implemented by the host';
+        const error = new Error(
+            member + ' is not available in this host: ' + nextStep +
+            ' (code: capability_unavailable; spec: ' + spec + ')'
+        );
+        error.name = 'capability_unavailable';
+        error.code = 'capability_unavailable';
+        error.member = String(member);
+        error.spec = spec;
+        error.nextStep = nextStep;
+        return error;
+    }
+
+    function unavailableCapability(member) {
+        return function() {
+            throw capabilityError(member, UNAVAILABLE_CAPABILITIES[member]);
+        };
+    }
+
+    function createUBrowserStub() {
+        const namespace = {};
+        for (const member of UBROWSER_MEMBERS) {
+            namespace[member] = function() {
+                throw capabilityError('ubrowser.' + member, {
+                    spec: 'SPEC-027-R3',
+                    nextStep: 'uBrowser needs an isolated browser engine, cookie jar, download policy and source policy first'
+                });
+            };
+        }
+        return Object.freeze(namespace);
+    }
+
+    function decorateSyncError(error, body) {
+        if (!body || typeof body !== 'object') {
+            return error;
+        }
+        if (body.name) {
+            error.name = String(body.name);
+            error.code = String(body.name);
+        }
+        if (body.spec) {
+            error.spec = String(body.spec);
+        }
+        if (body.reason) {
+            error.reason = String(body.reason);
+        }
+        return error;
     }
 
     function syncOrFallback(op, payload, fallbackFn) {
@@ -426,6 +555,10 @@ pub const TRIPLE_GLOBAL_SHIM_JS: &str = r#"(function() {
             getAttachment: (...args) => Promise.resolve().then(() => dbGetAttachment(...args)),
             getAttachmentType: (...args) => Promise.resolve().then(() => dbGetAttachmentType(...args)),
             removeAttachment: (...args) => Promise.resolve().then(() => dbRemoveAttachment(...args)),
+            replicateStateFromCloud: () => Promise.reject(capabilityError('db.promises.replicateStateFromCloud', {
+                spec: 'SPEC-016-R4b',
+                nextStep: 'cloud sync does not exist in this host; no local replication state is fabricated'
+            })),
         });
 
         const db = Object.freeze({
@@ -440,6 +573,12 @@ pub const TRIPLE_GLOBAL_SHIM_JS: &str = r#"(function() {
             getAttachmentType: dbGetAttachmentType,
             removeAttachment: dbRemoveAttachment,
             promises: dbPromises,
+            replicateStateFromCloud() {
+                throw capabilityError('db.replicateStateFromCloud', {
+                    spec: 'SPEC-016-R4b',
+                    nextStep: 'cloud sync does not exist in this host; no local replication state is fabricated'
+                });
+            },
         });
 
         const dbStorage = Object.freeze({
@@ -752,8 +891,14 @@ pub const TRIPLE_GLOBAL_SHIM_JS: &str = r#"(function() {
             },
 
             // Clipboard helpers
+            // Official uTools returns a boolean instead of throwing (`SPEC-015-R6i`).
             copyText(text) {
-                return syncCall('clipboard/copyText', { text: text == null ? '' : String(text) });
+                try {
+                    syncCall('clipboard/copyText', { text: text == null ? '' : String(text) });
+                    return true;
+                } catch (_) {
+                    return false;
+                }
             },
             copyImage(img) {
                 let imagePayload = img;
@@ -766,7 +911,13 @@ pub const TRIPLE_GLOBAL_SHIM_JS: &str = r#"(function() {
                 const files = Array.isArray(fileOrFiles)
                     ? fileOrFiles.map(String)
                     : (fileOrFiles == null ? [] : [String(fileOrFiles)]);
-                return syncCall('clipboard/copyFile', { files });
+                if (files.length === 0) return false;
+                try {
+                    syncCall('clipboard/copyFile', { files });
+                    return true;
+                } catch (_) {
+                    return false;
+                }
             },
             getCopyedFiles: getCopyedFilesImpl,
             getCopiedFiles: getCopyedFilesImpl,
@@ -1038,6 +1189,15 @@ pub const TRIPLE_GLOBAL_SHIM_JS: &str = r#"(function() {
                 return null;
             },
         };
+
+        // Missing official members become throwing stubs, not `undefined` (`SPEC-016-R4b`). The
+        // namespace exists so a plugin can inspect the failure code and SPEC pointer.
+        api.ubrowser = createUBrowserStub();
+        for (const member of Object.keys(UNAVAILABLE_CAPABILITIES)) {
+            if (!(member in api)) {
+                api[member] = unavailableCapability(member);
+            }
+        }
 
         return Object.freeze(api);
     }

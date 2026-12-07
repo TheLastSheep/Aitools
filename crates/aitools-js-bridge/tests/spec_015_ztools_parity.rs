@@ -2165,3 +2165,275 @@ console.log(JSON.stringify(out));
         "{out}"
     );
 }
+
+#[test]
+fn spec_015_r6i_clipboard_shell_and_dev_answers_use_official_types() {
+    let init_script = build_initialization_script("official-types-plugin");
+    let test_js = format!(
+        r#"
+const ops = [];
+const bodies = {{}};
+globalThis.window = globalThis;
+globalThis.XMLHttpRequest = class MockTypesXHR {{
+  open(method, url) {{ this.url = url; }}
+  setRequestHeader() {{}}
+  send(body) {{
+    const op = this.url.replace(/^aitools-sync:\/\/[^/]+\//, '');
+    ops.push(op);
+    bodies[op] = body ? JSON.parse(body) : {{}};
+    if (op === 'clipboard/copyText' && bodies[op].text === 'fail') {{
+      this.status = 500;
+      this.responseText = JSON.stringify({{ error: true, message: 'clipboard unavailable' }});
+      return;
+    }}
+    if (op === 'shell/openPath') {{
+      // Official contract: a string, empty on success and a message on failure.
+      this.status = 200;
+      this.responseText = JSON.stringify(bodies[op].path === '/missing' ? 'no such file' : '');
+      return;
+    }}
+    if (op === 'system/getAppVersion') {{
+      this.status = 200;
+      this.responseText = JSON.stringify('9.9.9');
+      return;
+    }}
+    this.status = 200;
+    this.responseText = JSON.stringify(true);
+  }}
+}};
+
+{init_script}
+
+const out = {{}};
+out.copyOk = ztools.copyText('ok');
+out.copyFail = ztools.copyText('fail');
+out.copyEmptyFile = ztools.copyFile([]);
+out.copyFileOk = ztools.copyFile('/tmp/a.txt');
+out.openPathOk = ztools.shell.openPath('/tmp/a.txt');
+out.openPathFail = ztools.shell.openPath('/missing');
+out.appVersion = ztools.getAppVersion();
+out.isDevIsBoolean = typeof ztools.isDev() === 'boolean';
+ztools.hideMainWindow(false);
+out.hidePayload = bodies['window/hideMainWindow'];
+out.ops = ops;
+console.log(JSON.stringify(out));
+"#
+    );
+
+    let out = run_node_script(&test_js);
+    assert_eq!(out["copyOk"], json!(true), "{out}");
+    assert_eq!(out["copyFail"], json!(false), "{out}");
+    assert_eq!(out["copyEmptyFile"], json!(false), "{out}");
+    assert_eq!(out["copyFileOk"], json!(true), "{out}");
+    assert_eq!(out["openPathOk"], json!(""), "{out}");
+    assert_eq!(out["openPathFail"], json!("no such file"), "{out}");
+    assert_eq!(out["appVersion"], json!("9.9.9"), "{out}");
+    assert_eq!(out["isDevIsBoolean"], json!(true), "{out}");
+    assert_eq!(
+        out["hidePayload"],
+        json!({ "isRestorePreWindow": false }),
+        "{out}"
+    );
+    assert_eq!(
+        out["ops"],
+        json!([
+            "clipboard/copyText",
+            "clipboard/copyText",
+            "clipboard/copyFile",
+            "shell/openPath",
+            "shell/openPath",
+            "system/getAppVersion",
+            "system/isDev",
+            "window/hideMainWindow"
+        ]),
+        "{out}"
+    );
+}
+
+#[test]
+fn spec_016_r4b_unavailable_members_are_structured_and_complete() {
+    let init_script = build_initialization_script("capability-registry-plugin");
+    let test_js = format!(
+        r#"
+const calls = [];
+globalThis.window = globalThis;
+globalThis.XMLHttpRequest = class MockCapabilityXHR {{
+  open(method, url) {{ this.url = url; }}
+  setRequestHeader() {{}}
+  send(body) {{
+    calls.push(this.url);
+    if (this.url.endsWith('system/screenCapture')) {{
+      this.status = 501;
+      this.responseText = JSON.stringify({{
+        error: true,
+        name: 'capability_unavailable',
+        spec: 'SPEC-023-R3',
+        reason: 'not_implemented',
+        message: 'system/screenCapture is not implemented by this host (spec: SPEC-023-R3)'
+      }});
+      return;
+    }}
+    this.status = 200;
+    this.responseText = JSON.stringify(true);
+  }}
+}};
+
+{init_script}
+
+const topLevelMembers = [
+  'hideMainWindowPasteText', 'hideMainWindowPasteFile', 'hideMainWindowPasteImage',
+  'simulateMouseDoubleClick', 'simulateMouseRightClick', 'startDrag',
+  'onScheduleTrigger', 'requestSchedule', 'getSchedules', 'removeSchedule',
+  'redirectHotKeySetting', 'getCmdHotKey',
+  'shellTrashItem',
+  'captureDisplay', 'screenColorPick', 'desktopCaptureSources',
+  'getPluginLocalDataPath', 'getPluginTempPath',
+  'createBrowserWindow', 'sendToParent',
+  'sharp', 'runFFmpeg',
+  'getIdleUBrowsers', 'setUBrowserProxy', 'clearUBrowserCache',
+  'isPurchasedUser', 'openPurchase'
+];
+const ubrowserMembers = [
+  'run', 'goto', 'userAgent', 'viewport', 'device', 'click', 'dblclick', 'mousedown', 'mouseup',
+  'hover', 'press', 'focus', 'input', 'value', 'check', 'scroll', 'file', 'drop', 'paste',
+  'download', 'evaluate', 'css', 'wait', 'when', 'endWhen', 'markdown', 'screenshot', 'pdf',
+  'cookies', 'setCookies', 'removeCookies', 'clearCookies', 'show', 'hide', 'devTools'
+];
+
+function capture(fn) {{
+  try {{
+    fn();
+    return {{ threw: false }};
+  }} catch (error) {{
+    return {{
+      threw: true,
+      name: String(error && error.name),
+      code: String(error && error.code),
+      spec: String(error && error.spec),
+      member: String(error && error.member),
+      nextStep: String(error && error.nextStep),
+      message: String(error && error.message)
+    }};
+  }}
+}}
+
+const out = {{}};
+out.sameGlobals = [aitools, ztools, utools, rubick].every((g) => g === utools);
+out.frozen = Object.isFrozen(utools) && Object.isFrozen(utools.db) && Object.isFrozen(utools.db.promises) && Object.isFrozen(utools.ubrowser);
+out.topLevelAllFunctions = topLevelMembers.every((name) => typeof utools[name] === 'function');
+out.ubrowserAllFunctions = ubrowserMembers.every((name) => typeof utools.ubrowser[name] === 'function');
+out.topLevelErrors = topLevelMembers.map((name) => capture(() => utools[name]()));
+out.ubrowserErrors = ubrowserMembers.map((name) => capture(() => utools.ubrowser[name]()));
+out.dbCloud = capture(() => utools.db.replicateStateFromCloud());
+out.host501 = capture(() => utools.screenCapture());
+out.userIsNull = utools.getUser() === null;
+out.onDbPullIsNoop = (() => {{ try {{ utools.onDbPull(() => {{}}); return true; }} catch (_) {{ return false; }} }})();
+out.calls = calls;
+globalThis.__capabilityOut = out;
+
+(async () => {{
+  const out = globalThis.__capabilityOut;
+  try {{
+    await utools.db.promises.replicateStateFromCloud();
+    out.dbCloudPromise = {{ resolved: true }};
+  }} catch (error) {{
+    out.dbCloudPromise = {{
+      resolved: false,
+      name: String(error && error.name),
+      code: String(error && error.code),
+      spec: String(error && error.spec),
+      member: String(error && error.member)
+    }};
+  }}
+  console.log(JSON.stringify(out));
+}})();
+"#
+    );
+
+    let out = run_node_script(&test_js);
+    assert_eq!(out["sameGlobals"], json!(true), "{out}");
+    assert_eq!(out["frozen"], json!(true), "{out}");
+    assert_eq!(out["topLevelAllFunctions"], json!(true), "{out}");
+    assert_eq!(out["ubrowserAllFunctions"], json!(true), "{out}");
+    assert_eq!(out["userIsNull"], json!(true), "{out}");
+    assert_eq!(out["onDbPullIsNoop"], json!(true), "{out}");
+
+    let top = out["topLevelErrors"].as_array().expect("top level errors");
+    assert_eq!(top.len(), 27, "{out}");
+    for error in top {
+        assert_eq!(error["threw"], json!(true), "{error}");
+        assert_eq!(error["name"], json!("capability_unavailable"), "{error}");
+        assert_eq!(error["code"], json!("capability_unavailable"), "{error}");
+        assert!(
+            error["spec"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("SPEC-")),
+            "{error}"
+        );
+        assert!(
+            error["member"]
+                .as_str()
+                .is_some_and(|m| !m.is_empty() && m != "undefined"),
+            "{error}"
+        );
+        assert!(
+            error["nextStep"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty() && s != "undefined"),
+            "{error}"
+        );
+    }
+
+    let ubrowser = out["ubrowserErrors"].as_array().expect("ubrowser errors");
+    assert_eq!(ubrowser.len(), 35, "{out}");
+    for error in ubrowser {
+        assert_eq!(error["threw"], json!(true), "{error}");
+        assert_eq!(error["code"], json!("capability_unavailable"), "{error}");
+        assert_eq!(error["spec"], json!("SPEC-027-R3"), "{error}");
+        assert!(
+            error["member"]
+                .as_str()
+                .is_some_and(|m| m.starts_with("ubrowser.")),
+            "{error}"
+        );
+    }
+
+    assert_eq!(out["dbCloud"]["threw"], json!(true), "{out}");
+    assert_eq!(
+        out["dbCloud"]["member"],
+        json!("db.replicateStateFromCloud"),
+        "{out}"
+    );
+    assert_eq!(
+        out["dbCloudPromise"]["member"],
+        json!("db.promises.replicateStateFromCloud"),
+        "{out}"
+    );
+    assert_eq!(out["dbCloudPromise"]["resolved"], json!(false), "{out}");
+
+    // A host 501 with the structured body is decorated onto the thrown Error.
+    assert_eq!(out["host501"]["threw"], json!(true), "{out}");
+    assert_eq!(
+        out["host501"]["name"],
+        json!("capability_unavailable"),
+        "{out}"
+    );
+    assert_eq!(
+        out["host501"]["code"],
+        json!("capability_unavailable"),
+        "{out}"
+    );
+    assert_eq!(out["host501"]["spec"], json!("SPEC-023-R3"), "{out}");
+    assert!(
+        out["host501"]["message"]
+            .as_str()
+            .is_some_and(|m| m.contains("not implemented")),
+        "{out}"
+    );
+
+    assert_eq!(
+        out["calls"],
+        json!(["aitools-sync://capability-registry-plugin/system/screenCapture"]),
+        "{out}"
+    );
+}

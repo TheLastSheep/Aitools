@@ -62,10 +62,14 @@ where
 /// Errors mapped to HTTP status codes in `aitools-sync://` or Tauri command strings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncOpError {
-    /// HTTP status code (`400`, `403`, `404`, `409`, `413`, `500`).
+    /// HTTP status code (`400`, `403`, `404`, `409`, `413`, `500`, `501`).
     pub status: u16,
     /// Optional structured machine-readable error code (e.g. `"conflict"`).
     pub name: Option<String>,
+    /// Optional SPEC pointer that explains why the answer is unavailable or denied.
+    pub spec: Option<&'static str>,
+    /// Optional machine-readable denial reason (`unknown_op`, `unknown_plugin`, `not_implemented`).
+    pub reason: Option<&'static str>,
     /// Human-readable error explanation.
     pub message: String,
 }
@@ -75,12 +79,50 @@ impl SyncOpError {
         Self {
             status,
             name: None,
+            spec: None,
+            reason: None,
             message: message.into(),
         }
     }
 
     pub(crate) fn forbidden(message: impl Into<String>) -> Self {
         Self::new(403, message)
+    }
+
+    /// Builds the one structured answer used for every known-but-unimplemented capability
+    /// (`SPEC-016-R4b`). The message carries the SPEC pointer as text as well, so a plugin that only
+    /// reads `error.message` still learns where to look.
+    pub(crate) fn capability_unavailable(
+        op: impl AsRef<str>,
+        spec: &'static str,
+        detail: impl AsRef<str>,
+    ) -> Self {
+        let op = op.as_ref();
+        Self {
+            status: 501,
+            name: Some("capability_unavailable".to_string()),
+            spec: Some(spec),
+            reason: Some("not_implemented"),
+            message: format!(
+                "{op} is not implemented by this host: {} (spec: {spec})",
+                detail.as_ref()
+            ),
+        }
+    }
+
+    /// Builds the unified permission denial (`SPEC-016-R4a` / `SPEC-016-R4b`). Unknown ops and unknown
+    /// plugins share this exact shape; only `reason` and the detail differ.
+    pub(crate) fn permission_denied(reason: &'static str, detail: impl AsRef<str>) -> Self {
+        Self {
+            status: 403,
+            name: Some("permission_denied".to_string()),
+            spec: Some("SPEC-016-R4a"),
+            reason: Some(reason),
+            message: format!(
+                "permission denied (403): {} (reason: {reason}; spec: SPEC-016-R4a)",
+                detail.as_ref()
+            ),
+        }
     }
 
     pub(crate) fn bad_request(message: impl Into<String>) -> Self {
@@ -702,7 +744,7 @@ impl HostBridgeHandler for SessionHostBridge {
         } else {
             format!("db/{op}")
         };
-        mgr.exec_sync_op(plugin_id, &full_op, payload, false)
+        mgr.exec_sync_op(plugin_id, &full_op, payload, true)
             .map_err(|e| JsBridgeError::HostRpc(e.message))
     }
 
@@ -721,7 +763,7 @@ impl HostBridgeHandler for SessionHostBridge {
         } else {
             format!("clipboard/{op}")
         };
-        mgr.exec_sync_op(plugin_id, &full_op, payload, false)
+        mgr.exec_sync_op(plugin_id, &full_op, payload, true)
             .map_err(|e| JsBridgeError::HostRpc(e.message))
     }
 
@@ -740,7 +782,7 @@ impl HostBridgeHandler for SessionHostBridge {
         } else {
             format!("notification/{op}")
         };
-        mgr.exec_sync_op(plugin_id, &full_op, payload, false)
+        mgr.exec_sync_op(plugin_id, &full_op, payload, true)
             .map_err(|e| JsBridgeError::HostRpc(e.message))
     }
 
@@ -761,7 +803,7 @@ impl HostBridgeHandler for SessionHostBridge {
         };
         // A preload runs inside its plugin's own detached window, so the caller label is that window.
         let caller_label = format!("plugin-{plugin_id}");
-        mgr.exec_sync_op_with_caller(plugin_id, &full_op, payload, false, Some(&caller_label))
+        mgr.exec_sync_op_with_caller(plugin_id, &full_op, payload, true, Some(&caller_label))
             .map_err(|e| JsBridgeError::HostRpc(e.message))
     }
 
@@ -780,7 +822,7 @@ impl HostBridgeHandler for SessionHostBridge {
         } else {
             format!("shell/{op}")
         };
-        mgr.exec_sync_op(plugin_id, &full_op, payload, false)
+        mgr.exec_sync_op(plugin_id, &full_op, payload, true)
             .map_err(|e| JsBridgeError::HostRpc(e.message))
     }
 
@@ -799,7 +841,7 @@ impl HostBridgeHandler for SessionHostBridge {
         } else {
             format!("system/{op}")
         };
-        mgr.exec_sync_op(plugin_id, &full_op, payload, false)
+        mgr.exec_sync_op(plugin_id, &full_op, payload, true)
             .map_err(|e| JsBridgeError::HostRpc(e.message))
     }
 
@@ -818,7 +860,7 @@ impl HostBridgeHandler for SessionHostBridge {
         } else {
             format!("features/{op}")
         };
-        mgr.exec_sync_op(plugin_id, &full_op, payload, false)
+        mgr.exec_sync_op(plugin_id, &full_op, payload, true)
             .map_err(|e| JsBridgeError::HostRpc(e.message))
     }
 
@@ -837,7 +879,7 @@ impl HostBridgeHandler for SessionHostBridge {
         } else {
             format!("dialog/{op}")
         };
-        mgr.exec_sync_op(plugin_id, &full_op, payload, false)
+        mgr.exec_sync_op(plugin_id, &full_op, payload, true)
             .map_err(|e| JsBridgeError::HostRpc(e.message))
     }
 
@@ -851,7 +893,7 @@ impl HostBridgeHandler for SessionHostBridge {
         } else {
             format!("ai/{op}")
         };
-        mgr.exec_sync_op(plugin_id, &full_op, payload, false)
+        mgr.exec_sync_op(plugin_id, &full_op, payload, true)
             .map_err(|e| JsBridgeError::HostRpc(e.message))
     }
 
@@ -870,7 +912,7 @@ impl HostBridgeHandler for SessionHostBridge {
         } else {
             format!("system/{op}")
         };
-        mgr.exec_sync_op(plugin_id, &full_op, payload, false)
+        mgr.exec_sync_op(plugin_id, &full_op, payload, true)
             .map_err(|e| JsBridgeError::HostRpc(e.message))
     }
 
@@ -910,6 +952,7 @@ pub struct PluginSessionManager {
     pub(crate) window_controller: RwLock<Arc<dyn HostWindowController>>,
     pub(crate) http_client: reqwest::Client,
     pub(crate) execution_mode: RwLock<PreloadExecutionMode>,
+    pub(crate) app_version: RwLock<Option<String>>,
     pub(crate) base_features: RwLock<Vec<FeatureEntry>>,
     pub(crate) loaded_plugins: RwLock<HashMap<String, LoadedPlugin>>,
     pub(crate) plugin_enablement: Arc<crate::plugin_enablement::PluginEnablement>,
@@ -968,6 +1011,7 @@ impl PluginSessionManager {
             window_controller: RwLock::new(Arc::new(NoopWindowController::default())),
             http_client,
             execution_mode: RwLock::new(execution_mode),
+            app_version: RwLock::new(None),
             base_features: RwLock::new(deps.initial_features.to_vec()),
             loaded_plugins: RwLock::new(HashMap::new()),
             plugin_enablement,
@@ -1496,32 +1540,63 @@ impl PluginSessionManager {
         PreloadCapabilities::all()
     }
 
+    /// Records the packaged application version once the live app handle is attached (`SPEC-015-R6i`).
+    pub fn set_app_version(&self, version: impl Into<String>) {
+        if let Ok(mut guard) = self.app_version.write() {
+            *guard = Some(version.into());
+        }
+    }
+
+    /// Returns the packaged application version, or this crate's version in headless runs.
+    #[must_use]
+    pub fn host_app_version(&self) -> String {
+        self.app_version
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone())
+            .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string())
+    }
+
+    /// Returns the preload `HostBridgeHandler` for permission-gate regressions (`SPEC-016-R4a`).
+    #[cfg(test)]
+    pub(crate) fn host_bridge_handler_for_test(&self) -> Arc<dyn HostBridgeHandler> {
+        self.build_bridge_handler()
+    }
+
     /// Checks manifest permission declarations for v2 `aitools.manifest.json` plugins (`SPEC-016-R4`).
     ///
     /// Legacy v1 ZTools `plugin.json` manifests (which do not carry an `aitools.manifest.json` `permissions`
     /// array) retain compatibility across the **known** host op surface only: an op that is not part of
     /// the known host op table (`required_permissions_for_op`) is denied for v1 and v2 alike instead of
-    /// falling through to a "no permission required" default.
+    /// falling through to a "no permission required" default. An unknown `plugin_id` — one that is not
+    /// loaded — is denied for every op, so neither the v1 compatibility path nor the permission-free table
+    /// can be reached without a loaded plugin behind the call (`SPEC-016-R4a`).
     ///
     /// # Errors
     ///
-    /// Returns [`SyncOpError`] with status `403` when `op` is outside the known host surface, or when a v2
-    /// manifest lacks the permission required by `op`.
+    /// Returns [`SyncOpError`] with status `403` when `plugin_id` is not loaded, when `op` is outside the
+    /// known host surface, or when a v2 manifest lacks the permission required by `op`; status `500` when
+    /// the loaded-plugin table cannot be read.
     pub fn check_sync_permission(
         &self,
         plugin_id: &str,
         op: &str,
     ) -> std::result::Result<(), SyncOpError> {
         let Some(required) = required_permissions_for_op(op) else {
-            return Err(SyncOpError::forbidden(format!(
-                "permission denied (403): op '{op}' is not part of the host sync surface for plugin '{plugin_id}'"
-            )));
+            return Err(SyncOpError::permission_denied(
+                "unknown_op",
+                format!("op '{op}' is not part of the host sync surface for plugin '{plugin_id}'"),
+            ));
         };
-        let Ok(plugins) = self.loaded_plugins.read() else {
-            return Ok(());
-        };
+        let plugins = self
+            .loaded_plugins
+            .read()
+            .map_err(|_| SyncOpError::new(500, "loaded plugin table lock poisoned"))?;
         let Some(plugin) = plugins.get(plugin_id) else {
-            return Ok(());
+            return Err(SyncOpError::permission_denied(
+                "unknown_plugin",
+                format!("plugin '{plugin_id}' is not loaded"),
+            ));
         };
         if plugin.v2.is_none() {
             return Ok(());
@@ -1530,10 +1605,13 @@ impl PluginSessionManager {
         if required.is_empty() || has_any_perm(perms, required) {
             return Ok(());
         }
-        Err(SyncOpError::forbidden(format!(
-            "permission denied (403): plugin '{plugin_id}' manifest does not declare any of {:?}",
-            required
-        )))
+        Err(SyncOpError::permission_denied(
+            "permission_not_declared",
+            format!(
+                "plugin '{plugin_id}' manifest does not declare any of {:?}",
+                required
+            ),
+        ))
     }
 
     fn build_bridge_handler(&self) -> Arc<dyn HostBridgeHandler> {

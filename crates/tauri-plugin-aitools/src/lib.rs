@@ -43,9 +43,10 @@ pub use plugin_window::hide_plugin_windows_for_fixture;
 use plugin_window::open_plugin_window;
 pub use plugin_window::{build_plugin_window, build_plugin_window_with_props};
 
+use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use aitools_ai::broker::{ModelBroker, ModelProfile, ModelProfileKind, ProviderKind};
@@ -90,6 +91,17 @@ pub use crate::session::{
     PluginSessionManager, PluginWindowSpec, PreloadPluginStatus, SelectListResult,
     SessionDependencies, SyncZtoolsResult,
 };
+
+/// Notification payload key carrying the plugin's `clickFeatureCode` (`SPEC-015-R6i`).
+const NOTIFICATION_CLICK_CODE_KEY: &str = "aitools.clickFeatureCode";
+/// Upper bound on the notification-id → click-feature fallback table.
+const MAX_NOTIFICATION_CLICK_ENTRIES: usize = 64;
+
+/// Monotonic identifier assigned to each host notification so a click can be correlated.
+static NOTIFICATION_ID_SEQ: AtomicI32 = AtomicI32::new(1);
+/// Fallback correlation table for platforms that report a click without the notification payload.
+static NOTIFICATION_CLICK_FEATURES: std::sync::LazyLock<Mutex<HashMap<i32, String>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Errors returned by public `tauri-plugin-aitools` setup and window builders.
 #[derive(Debug, Error)]
@@ -304,7 +316,52 @@ impl AitoolsState {
     /// Attaches a live Tauri [`AppHandle`] so plugin windows, notifications, dialogs, and shell openers run natively.
     pub fn attach_app_handle<R: Runtime>(&self, app: AppHandle<R>) {
         self.sessions
-            .set_window_controller(Arc::new(TauriHostController { app }));
+            .set_app_version(app.package_info().version.to_string());
+        self.sessions
+            .set_window_controller(Arc::new(TauriHostController { app: app.clone() }));
+        self.register_notification_click_handler(&app);
+    }
+
+    /// Routes a click on one of the host's notifications to its plugin `clickFeatureCode`
+    /// (`SPEC-015-R6i`). The action handler is global to the host; it ignores non-`tap` actions and
+    /// launches only when a feature code was recorded for that notification.
+    fn register_notification_click_handler<R: Runtime>(&self, app: &AppHandle<R>) {
+        let sessions = Arc::clone(&self.sessions);
+        let result = app.notification().on_action(move |action| {
+            if action.action_id() != "tap" {
+                return;
+            }
+            let Some(notification) = action.notification() else {
+                return;
+            };
+            let id = notification.id();
+            let code = notification
+                .extra()
+                .get(NOTIFICATION_CLICK_CODE_KEY)
+                .and_then(Value::as_str)
+                .map(ToString::to_string)
+                .or_else(|| {
+                    NOTIFICATION_CLICK_FEATURES
+                        .lock()
+                        .ok()
+                        .and_then(|mut map| map.remove(&id))
+                });
+            let Some(code) = code else {
+                return;
+            };
+            let sessions = Arc::clone(&sessions);
+            tauri::async_runtime::spawn_blocking(move || {
+                if let Some((plugin_id, feature)) = sessions.find_redirect_target(&code) {
+                    if let Err(err) = sessions.launch_item(&feature, &plugin_id, "", None, None, None)
+                    {
+                        tracing::warn!(%err, %plugin_id, %feature, "notification click launch failed");
+                    }
+                }
+            });
+        });
+        if let Err(err) = result {
+            tracing::warn!(%err, "failed to register notification click handler");
+        }
     }
 
     /// Returns `true` when focus-loss auto-hide on the main launcher window should be suppressed (`SPEC-016-R3`).
@@ -427,13 +484,29 @@ impl<R: Runtime> HostWindowController for TauriHostController<R> {
         &self,
         title: &str,
         body: &str,
-        _click_feature_code: Option<&str>,
+        click_feature_code: Option<&str>,
     ) -> Result<()> {
-        self.app
+        let id = NOTIFICATION_ID_SEQ.fetch_add(1, Ordering::Relaxed);
+        let mut builder = self
+            .app
             .notification()
             .builder()
+            .id(id)
             .title(title)
-            .body(body)
+            .body(body);
+        if let Some(code) = click_feature_code.filter(|code| !code.trim().is_empty()) {
+            builder = builder.extra(NOTIFICATION_CLICK_CODE_KEY, code);
+            if let Ok(mut map) = NOTIFICATION_CLICK_FEATURES.lock() {
+                map.insert(id, code.to_string());
+                while map.len() > MAX_NOTIFICATION_CLICK_ENTRIES {
+                    let Some(oldest) = map.keys().min().copied() else {
+                        break;
+                    };
+                    map.remove(&oldest);
+                }
+            }
+        }
+        builder
             .show()
             .map_err(|e| PluginError::HostWindow(e.to_string()))
     }
@@ -1255,6 +1328,23 @@ mod tests {
     use base64::Engine as _;
     use tempfile::TempDir;
 
+    /// Registers a minimal v1 `plugin.json` plugin so permission-gated sync tests have a loaded
+    /// caller (`SPEC-016-R4a` denies unknown plugin IDs).
+    fn load_v1_test_plugin(state: &AitoolsState, root: &std::path::Path, id: &str) {
+        let plugin_dir = root.join(id);
+        std::fs::create_dir_all(&plugin_dir).unwrap();
+        std::fs::write(
+            plugin_dir.join("plugin.json"),
+            format!(
+                r#"{{"name":"{id}","version":"1.0.0","preload":"preload.js","features":[{{"code":"run","cmds":["run"]}}]}}"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(plugin_dir.join("preload.js"), "").unwrap();
+        let result = state.sessions.sync_plugins_directory(root);
+        assert_eq!(result.indexed_plugins, 1, "test plugin {id} must load");
+    }
+
     #[test]
     fn inv_sec_01_blocks_cross_plugin_and_path_traversal() {
         let dir = TempDir::new().unwrap();
@@ -1468,6 +1558,7 @@ mod tests {
     fn spec_015_r5_sync_protocol_db_all_ops_attachments_and_promises() {
         let dir = TempDir::new().unwrap();
         let state = AitoolsState::open(dir.path(), None, &[]).unwrap();
+        load_v1_test_plugin(&state, dir.path(), "p1");
 
         // Bulk insert mixed flat ZTools & envelope documents.
         let bulk = handle_sync_request_with_session(
@@ -1539,6 +1630,7 @@ mod tests {
     fn spec_015_r6_ztools_lifecycle_os_clipboard_shell_window_and_ai_apis() {
         let dir = TempDir::new().unwrap();
         let state = AitoolsState::open(dir.path(), None, &[]).unwrap();
+        load_v1_test_plugin(&state, dir.path(), "z1");
         let mem_clip = Arc::new(aitools_native::context::MemoryClipboard::with_text("init"));
         state.sessions.set_clipboard_provider(mem_clip);
         let noop_ctl = Arc::new(NoopWindowController::default());

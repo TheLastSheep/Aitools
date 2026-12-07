@@ -25,7 +25,7 @@
 - 4 个成员从 B 移出并已实现：它们原先被归为 B 的唯一原因是"依赖宿主窗口模型决策"或"依赖真实显示器枚举"，而这两项都不需要新的系统权限，因此可以在本阶段非破坏性地补齐。剩余 21 个 B 类成员全部依赖新的系统权限（辅助功能 / 屏幕录制）、新的持久化子系统（定时任务、插件目录）或独立 spec（回收站、拖拽），保持不动。
 - 两个桩：保持桩，理由与未来方案见 §5。
 - `ubrowser`：本阶段不做，需要独立 spec、引擎选型与安全边界先行，见 §6。
-- 额外发现（§7）：探针计为 wired 的 66 个成员里，原有 **16** 个在真实宿主中不产生官方语义；本阶段已真实化其中 **10** 个（`getFileIcon` / `getFileIconAsync`、六个显示器成员、两个 `findInPage` 系列改为显式失败），**仍有 6 个**不成立（三个 `simulate*`、`screenCapture`、`hideMainWindowTypeString`、`getNativeId`）。这直接说明"66 个 wired"不能当作可用率引用。
+- 额外发现（§7）：探针计为 wired 的 66 个成员里，原有 **16** 个在真实宿主中不产生官方语义；本阶段已真实化其中 **10** 个（`getFileIcon` / `getFileIconAsync`、六个显示器成员、两个 `findInPage` 系列改为显式失败），**仍有 5 个**不成立（三个 `simulate*`、`screenCapture`、`getNativeId`）；`hideMainWindowTypeString` 的剪贴板近似已于 2026-12-07 撤销并收敛为结构化 `501`（`SPEC-019-R3`）。这直接说明"66 个 wired"不能当作可用率引用。
 
 ## 3. 判定规则
 
@@ -38,7 +38,7 @@
 1. **不猜语义**：相邻 op 存在但语义不同、是空操作或返回伪造数据时，不得复用或在其上"推导"新成员。
 2. **不静默降级**：不得用 `[]`、`null`、恒等坐标、恒 `true` 等"看起来成功"的值冒充支持。缺失成员保持 `undefined`，插件调用时如实抛错。
 3. **不越权**：新增能力必须落在权限模型内。`session.rs::check_sync_permission` 现已改为**失败关闭**（`SPEC-016-R4a`）：op 必须命中 `session::required_permissions_for_op` 的已知表，未知 op 一律 403；v1 `plugin.json` 插件只在**已枚举的已知 op** 上保持兼容放行，不再无条件通过。原先的两处缺口（v1 直接放行、未列出 op 落入 `_ => &[]` 默认分支）已修复并有回归测试（`sync_surface_tests.rs` 的 `spec_016_r4a_*`）。
-   仍然存在、本阶段未处理的两点：未知 `plugin_id`（未加载的插件 id）仍按 v1 兼容放行；preload 侧的 `SessionHostBridge` 仍以 `check_permissions: false` 调用，因此 preload 通道不受该门约束。任何新增高危能力在这两点补齐之前都不能开放。
+   2026-12-07 复核：原剩余两点也已关闭——未知 `plugin_id` 现在返回 403；preload 侧 `SessionHostBridge` 全部以 `check_permissions: true` 调用。回归测试 `spec_016_r4a_unknown_plugins_and_the_preload_bridge_are_fail_closed`。
 
 ## 4. 逐项归类（探针的 68 个缺失成员：21 个 B、43 个 C、4 个已实现）
 
@@ -67,7 +67,7 @@
 
 | 成员 | 官方语义 | 归类 | 依赖 / 风险 |
 | --- | --- | --- | --- |
-| `captureDisplay(options?)` | 返回显示器截图数组（`DisplayCapture[]`，图片尺寸为物理像素；d.ts 3516-3523、1355-1366） | B | 依赖真实显示器枚举 + 屏幕录制能力，macOS 需"屏幕录制" TCC 授权。风险：插件可静默抓屏（凭据、聊天内容），必须独立权限 + 用户可见提示。相邻 op `system/screenCapture` 返回的是剪贴板图片（`session_ops.rs` 811-817），语义完全不同，不可复用。 |
+| `captureDisplay(options?)` | 返回显示器截图数组（`DisplayCapture[]`，图片尺寸为物理像素；d.ts 3516-3523、1355-1366） | B | 依赖真实显示器枚举 + 屏幕录制能力，macOS 需"屏幕录制" TCC 授权。风险：插件可静默抓屏（凭据、聊天内容），必须独立权限 + 用户可见提示。相邻 op `system/screenCapture` 现在显式 `501`（`SPEC-015-R6h`），语义完全不同，不可复用。 |
 | `screenColorPick()` | 进入屏幕取色模式，用户选色后返回 `PickColor`，支持 Promise 与回调（d.ts 3539-3549） | B | 依赖交互式取色 UI + 屏幕录制/取色权限。风险：同上，且是全局交互，会抢占焦点。 |
 | `getDisplayMatching(rect)` | 返回与矩形重叠面积最大的显示器（d.ts 3574-3578） | **已实现**（`SPEC-015-R6f`） | 依赖的真实显示器枚举已补齐：`aitools_native::display::list_displays()` 读 `NSScreen`（真实 `CGDirectDisplayID`、`frame` / `visibleFrame`、`backingScaleFactor`、`localizedName`），`matching_display` 取重叠面积最大者，无重叠时回退到最近的显示器。答案保留官方 `Display` 字段并额外给出 `size`，**不再输出伪造的 `touchSupport`**。测试：`aitools-native` 的 `spec_015_r6f_display_selection_and_conversions_are_pure_and_invertible` + `sync_surface_tests.rs::spec_015_r6f_display_ops_never_return_placeholder_metrics`。 |
 | `screenToDipRect(rect)` | 屏幕物理像素区域 → DIP 区域（d.ts 3595-3599） | **已实现**（`SPEC-015-R6f`） | 换算按**显示器自身原点**缩放（`screen_to_dip_rect`），并按请求矩形的左上角决定归属显示器（物理输入走逆映射后的最近显示器）。不再是恒等变换。 |
@@ -78,10 +78,10 @@
 
 | 成员 | 官方语义 | 归类 | 依赖 / 风险 |
 | --- | --- | --- | --- |
-| `hideMainWindowPasteText(text)` | 复制文本并执行粘贴；`text` 为空或调用时当前窗口仍拥有焦点则返回 `false`（d.ts 3618-3627） | B | 依赖原子化的"隐藏主窗口 → 焦点回到目标应用 → 注入 ⌘V"（CGEvent + 辅助功能权限）。风险：相邻 op 组合（`window/hideMainWindow` + `clipboard/copyText`）只完成复制，**不产生粘贴**；`system/simulateKeyboardTap` 是空操作（`session_ops.rs` 818-822），无法用来补齐粘贴；官方还要求"当前窗口仍有焦点则失败"的时序判定。 |
+| `hideMainWindowPasteText(text)` | 复制文本并执行粘贴；`text` 为空或调用时当前窗口仍拥有焦点则返回 `false`（d.ts 3618-3627） | B | 依赖原子化的"隐藏主窗口 → 焦点回到目标应用 → 注入 ⌘V"（CGEvent + 辅助功能权限）。风险：相邻 op 组合（`window/hideMainWindow` + `clipboard/copyText`）只完成复制，**不产生粘贴**；`system/simulateKeyboardTap` 显式 `501`（`SPEC-015-R6h`），无法用来补齐粘贴；官方还要求"当前窗口仍有焦点则失败"的时序判定。 |
 | `hideMainWindowPasteFile(filePath)` | 复制文件并执行粘贴；文件不存在或当前窗口仍有焦点则返回 `false`（d.ts 3630-3639） | B | 同上，另需文件存在性校验与多文件剪贴板格式。 |
 | `hideMainWindowPasteImage(image)` | 复制图像并执行粘贴；接受图片路径、Data URL 或 `Uint8Array`（d.ts 3642-3651） | B | 同上，另需图像输入归一化与无效数据判定。 |
-| `simulateMouseDoubleClick(x, y)` | 模拟鼠标左键双击，坐标为物理像素（d.ts 3813-3818） | B | 依赖 CGEvent 注入 + 辅助功能权限。风险：相邻 op `system/simulateMouseClick` 是空操作（`session_ops.rs` 818-822），在其上"加双击"等于把空操作包装成新 API；输入注入可被用于点击任意系统 UI。 |
+| `simulateMouseDoubleClick(x, y)` | 模拟鼠标左键双击，坐标为物理像素（d.ts 3813-3818） | B | 依赖 CGEvent 注入 + 辅助功能权限。风险：相邻 op `system/simulateMouseClick` 显式 `501`（`SPEC-015-R6h`），在其上"加双击"等于在未实现的输入注入上包一层；输入注入可被用于点击任意系统 UI。 |
 | `simulateMouseRightClick(x, y)` | 模拟鼠标右键单击，坐标为物理像素（d.ts 3821-3826） | B | 同上。 |
 | `startDrag(filePath)` | 从插件发起文件拖拽，拖到其他应用窗口（d.ts 3669-3675） | B | 依赖原生拖拽会话（`NSDraggingSession` / Tauri 拖拽 API）；`aitools-native` 无拖拽能力。风险：跨应用拖拽会绕过"文件只读暴露"的边界，需要路径白名单或用户确认。 |
 
@@ -174,7 +174,7 @@
 2. **`evaluate` + `cookies` 组合等于"以用户登录态在任意站点操作"。** 必须每插件独立 Cookie 罐，禁止共享用户浏览器 profile。注意官方 `UBrowserWindowOptions` 没有 partition 项，即上游本身共享 profile——照抄既不安全也不兼容，必须偏离，这一点要写进 spec。
 3. **`download(url, savePath)` 与 `file()` / `drop()` 的本地路径由插件提供。** 存在路径穿越、覆盖已有文件、上传本地文件外泄的风险；必须限定在插件数据目录、拒绝已存在文件、限制大小，上传需用户确认。
 4. **`setUBrowserProxy` 让插件改写流量出口。** 需要用户批准或直接拒绝。
-5. **权限门。** `check_sync_permission` 现已失败关闭（`SPEC-016-R4a`），ubrowser 需要新的 `browser.*` 族并落在已知 op 表内；但未知 `plugin_id` 仍放行、preload 通道仍 `check_permissions: false`。**在这两点补齐之前，任何 ubrowser 能力都不能开放。**
+5. **权限门。** `check_sync_permission` 现已失败关闭（`SPEC-016-R4a`），ubrowser 需要新的 `browser.*` 族并落在已知 op 表内；未知 `plugin_id` 与 preload 通道两点已于 2026-12-07 关闭（§3）。ubrowser 仍须使用新的 `browser.*` 族并留在已知 op 表内。
 6. **调用方绑定。** `validate_sync_caller` 用窗口 label 绑定 `plugin_id`；新的浏览器窗口需要自己的 label 与校验，否则跨插件越权。
 7. **`devTools`** 会把自动化面直接暴露给用户，需要单独开关。
 
@@ -184,20 +184,19 @@
 
 ## 7. 已接通道成员的真实性审计（批次前 66 个 wired，批次后 70）
 
-批次前探针把 66 个成员计为 wired。审计结论分两部分：**6 个仍不产生官方语义**（§7.1），**10 个已在本阶段真实化**（§7.2）。
+批次前探针把 66 个成员计为 wired。审计结论分两部分：**5 个仍不产生官方语义**（§7.1），**10 个已在本阶段真实化**（§7.2）。另有 `hideMainWindowTypeString` 从“已接但近似”转为“未实现的结构化 501”，不再计入 wired 有效性。
 
-### 7.1 仍然不成立（6 个）
+### 7.1 仍然不成立（5 个）
 
-| 成员 | 真实宿主行为 | 证据 | 官方期望 |
+| 成员 | 真实宿主行为（2026-12-07 复核） | 证据 | 官方期望 |
 | --- | --- | --- | --- |
-| `simulateKeyboardTap` | 空操作，返回 `true` | `session_ops.rs` 的 `system/simulateKeyboardTap` 分支 | 模拟键盘按键（d.ts 3789-3794） |
-| `simulateMouseMove` | 空操作，返回 `true` | 同上 | 模拟鼠标移动到物理像素坐标（d.ts 3797-3800） |
-| `simulateMouseClick` | 空操作，返回 `true` | 同上 | 模拟鼠标左键单击（d.ts 3805-3810） |
-| `screenCapture` | 返回当前剪贴板图片，没有则空字符串 | `session_ops.rs` 的 `system/screenCapture` 分支 | 进入截图模式，用户框选区域后返回 Data URL（d.ts 3526-3536） |
-| `hideMainWindowTypeString` | 隐藏主窗口后**写入剪贴板**，不模拟输入 | `session_ops.rs` 的 `window/hideMainWindowTypeString` 分支 | 明确"不通过剪贴板"，而是模拟用户输入到当前有焦点的外部应用（d.ts 3654-3666） |
-| `getNativeId` | 返回 `aitools-{HOSTNAME 或 USER}`，未哈希、不按插件区分 | `session_ops.rs` 的 `system/getNativeId` 分支 | 哈希后的设备 ID，且不同插件相互独立（d.ts 3393-3397） |
+| `simulateKeyboardTap` | 显式 `501`，不注入任何输入；不再返回 `true` | `session_ops.rs` 的 `system/simulateKeyboardTap` 分支 | 模拟键盘按键（d.ts 3789-3794） |
+| `simulateMouseMove` | 显式 `501`，不注入输入 | 同上 | 模拟鼠标移动到物理像素坐标（d.ts 3797-3800） |
+| `simulateMouseClick` | 显式 `501`，不注入输入 | 同上 | 模拟鼠标左键单击（d.ts 3805-3810） |
+| `screenCapture` | 显式 `501`；剪贴板图片回退已移除 | `session_ops.rs` 的 `system/screenCapture` 分支 | 进入截图模式，用户框选区域后返回 Data URL（d.ts 3526-3536） |
+| `getNativeId` | 返回稳定的 32 位小写十六进制串（SHA-256 派生），不含主机名或用户名；同一主机稳定 | `session_ops.rs::resolve_native_id` | 哈希后的设备 ID；本宿主的派生自定，未验证与官方值相等（d.ts 3393-3397） |
 
-这 6 项全部依赖**辅助功能 / 屏幕录制权限**或需要新的宿主子系统（设备 ID 的按插件盐值），按用户指示本阶段不动，只保留方案（见 §9）。
+这 5 项仍未实现官方语义：输入注入与截图依赖**辅助功能 / 屏幕录制权限**；`getNativeId` 已不再泄露主机信息，但派生算法与官方的“按插件独立”未对齐。`simulate*` 与 `screenCapture` 现在以显式 `501` 失败，遵守 `SPEC-015-R6h` 的“不得用貌似合理的值掩盖缺口”。`hideMainWindowTypeString` 原为第 6 项，已于 2026-12-07 撤销剪贴板近似并收敛为结构化 `501`（`SPEC-019-R3`），因此不再计入“已接通但不成立”。测试：`spec_015_r6h_native_id_is_opaque_and_host_answers_replace_the_gaps`、`spec_016_r4b_capability_errors_carry_code_spec_and_member`。
 
 ### 7.2 本阶段已真实化（10 个）
 
@@ -216,14 +215,18 @@
 
 说明：`findInPage` / `stopFindInPage` 属于"显式失败"而非"真实化"——宿主仍没有页面内查找能力，但它不再把不支持伪装成 `false`。
 
-低严重度语义偏差（不改变"是否可用"的判断，但应记录）：
+低严重度语义偏差（逐条定性；2026-12-07 复核）：
 
-- `showNotification` 丢弃 `clickFeatureCode`，点击通知不会进入功能（`lib.rs` 424-437；官方 d.ts 3325-3331）。
-- `hideMainWindow` 忽略 `isRestorePreWindow`，隐藏后不把焦点还给之前的系统窗口（`session_ops.rs` 的 `window/hideMainWindow` 分支 + `lib.rs` 的隐藏实现；官方 d.ts 3175-3180）。
-- `shellOpenPath` 返回 `true`；官方返回 `Promise<string>`，成功为空字符串、失败为错误信息（`shim.rs` 的 `shellOpenPath` + `session_ops.rs` 的 `shell/openPath` 分支；官方 d.ts 3355-3364）。
-- `copyText` / `copyFile` 失败时抛错；官方返回 `boolean`（`session_ops.rs` 的 `clipboard/copyText` / `clipboard/copyFile` 分支；官方 d.ts 3678-3700）。
-- `getAppVersion` 取的是 `tauri-plugin-aitools` crate 版本（`session_ops.rs` 的 `system/getAppVersion` 分支）；当前所有 crate 都是 `1.0.0`，数值恰好一致，但它不是应用版本来源。
-- `isDev` 取 `cfg!(debug_assertions)`（`session_ops.rs` 的 `system/isDev` 分支），是构建期而非运行期判断。
+| 成员 | 偏差 | 定性 | 当前处理 |
+| --- | --- | --- | --- |
+| `showNotification` | 丢弃 `clickFeatureCode`，点击通知不会进入功能（官方 d.ts 3325-3331） | **缺陷** | 已修：通知 id 携带 `aitools.clickFeatureCode`，`tap` 点击经 64 条上限的 id 注册表回退后走既有 redirect/launch 路径（`SPEC-015-R6i`）。Tauri action 回调本身无自动断言 |
+| `hideMainWindow` | 忽略 `isRestorePreWindow`，隐藏后不把焦点还给之前的系统窗口（官方 d.ts 3175-3180） | **设计限制** | 保留：宿主启动器是常驻窗口，没有"显示主窗口前的应用"可恢复；参数原样转交，不伪造效果。记录于 `SPEC-015-R6i` |
+| `shellOpenPath` | 曾返回 `true`；官方返回 `Promise<string>`，成功为空字符串、失败为错误信息（官方 d.ts 3355-3364） | **缺陷** | 已修：宿主返回字符串，shim 原样返回（`SPEC-015-R6i`） |
+| `copyText` / `copyFile` | 失败时抛错；官方返回 `boolean`（官方 d.ts 3678-3700） | **缺陷** | 已修：成功 `true`、宿主失败 `false`、`copyFile` 空列表 `false`（`SPEC-015-R6i`） |
+| `getAppVersion` | 取 `tauri-plugin-aitools` crate 版本；数值当前恰好一致，但不是应用版本来源 | **缺陷** | 已修：附着宿主时取 `package_info().version`，未附着时才回退 crate 版本（`SPEC-015-R6i`） |
+| `isDev` | 取 `cfg!(debug_assertions)`，是构建期而非运行期判断 | **设计** | 保留：本宿主把"开发构建"定义为 dev 语义；release 恒为 `false`，debug 恒为 `true`。返回类型已确认为 boolean（`SPEC-015-R6i`） |
+
+测试：`spec_015_r6i_clipboard_shell_and_dev_answers_use_official_types`（布尔、字符串、版本、`isDev` 类型与 `hideMainWindow` 参数透传）与 `spec_015_r6h_native_id_is_opaque_and_host_answers_replace_the_gaps`（宿主版本、`openPath` 字符串、`screenCapture` / `simulate*` 的 501）。
 
 非缺陷说明：`features/registerMainPush` 只是 `true` 确认（`session_ops.rs` 的 `features/registerMainPush` 分支），真正的 main push 投递走 `main_push.rs` / `main_push_page.rs` / `node_runtime.rs`。探针把 `onMainPush` 映射到这条 op，不代表投递依赖它。
 
@@ -238,11 +241,13 @@
 | 1 | 权限门失败关闭（未知 op → 403，v1 只在已知 op 上兼容）；`getWindowType` 按真实调用方 label 返回 `main` / `detach`；`findInPage` / `stopFindInPage` 宿主 501 + shim 显式抛出 | `SPEC-016-R4a`、`SPEC-015-R6e` | `cargo test --workspace` **429 passed / 0 failed / 0 ignored**（55 个 result block）；clippy / fmt / diff-check / rustdoc 全部 exit 0 |
 | 2 | 显示器真实化：新增 `aitools_native::display`（`NSScreen` 真实枚举、真实光标、按显示器原点可逆的 DIP↔物理换算），重写 `exec_display_op` | `SPEC-015-R6f` | **431 passed / 0 failed / 0 ignored**；其余同上 |
 | 3 | 文件图标真实化：新增 `aitools_native::file_icon`（`NSWorkspace.icon(forFile:)` / `icon(forContentType:)` + UTType，TIFF → PNG ≤128px），宿主 `resolve_file_icon` + `<icon cache>/file-icons/` 缓存（按路径身份键、512 条上限、缓存失败不影响请求） | `SPEC-015-R6g` | **434 passed / 0 failed / 0 ignored**；其余同上 |
+| 4 | 权限门收口（未知 `plugin_id` → 403；preload `SessionHostBridge` 全部 `check_permissions: true`）；`simulate*` / `screenCapture` 改为显式 501；`getNativeId` 改为不透明稳定哈希；六项答案语义修正（`getAppVersion`、`shellOpenPath`、`copyText`/`copyFile`、`isDev`、`hideMainWindow`、通知 `clickFeatureCode`）；记录 `.atp` 导入链三处差异 | `SPEC-016-R4a`、`SPEC-015-R6h`、`SPEC-015-R6i`、`SPEC-009-R1a` | 最终门禁数据见 §8.4 |
+| 5 | 能力域规划与统一失败契约：25 个宿主能力/系统权限成员按 9 个能力域写成 `SPEC-019`..`SPEC-027`；64 个缺失成员全部注册为结构化失败桩；宿主 501 携带 `name`/`spec`/`reason`；未知 op / 未知 plugin / 未声明权限统一为 `permission_denied` + `SPEC-016-R4a`；`hideMainWindowTypeString` 收敛为 501 | `SPEC-016-R4b`、`SPEC-019`..`SPEC-027`、`SPEC-015-R6h` | 见 §8.5 |
 
 ### 8.2 改动范围
 
-- **代码改动**：`crates/aitools-native/src/{display.rs,file_icon.rs,lib.rs}`（新增两个模块）、`crates/aitools-native/Cargo.toml`（新增 `objc2-uniform-type-identifiers`，补 `objc2-app-kit` / `objc2-foundation` 特性）、`crates/tauri-plugin-aitools/src/{session.rs,session_ops.rs,sync_surface_tests.rs}`、`crates/aitools-js-bridge/src/shim.rs` 与 `crates/aitools-js-bridge/tests/spec_015_ztools_parity.rs`。
-- **文档改动**：本文件；`docs/verification/ztools-compat-matrix.md` §4（探针重跑后的 70 wired / 64 missing 与 6 个仍不成立成员）；`docs/specs/SPEC-015-ztools-zero-mod-runtime.md` 新增 R6e / R6f / R6g 条款并更新 R6g 的失败语义；`docs/specs/SPEC-016-*.md` 新增 R4a 条款。证据：会话 `verification/batch8/`（对当前 shim 重跑的同一探针）。
+- **代码改动**：`crates/aitools-native/src/{display.rs,file_icon.rs,lib.rs}`（新增两个模块）、`crates/aitools-native/Cargo.toml`（新增 `objc2-uniform-type-identifiers`，补 `objc2-app-kit` / `objc2-foundation` 特性）、`crates/tauri-plugin-aitools/src/{session.rs,session_ops.rs,sync_surface_tests.rs,lib.rs}`、`crates/aitools-cli/src/lib.rs`（导入链回归测试）、`crates/aitools-js-bridge/src/shim.rs` 与两个测试文件（`spec_015_ztools_parity.rs`）。
+- **文档改动**：本文件；`docs/verification/ztools-compat-matrix.md` §4（探针重跑后的 70 wired / 64 missing、当前 64 个结构化桩与 5 个仍不成立成员）；`docs/specs/SPEC-015-ztools-zero-mod-runtime.md` 新增 R6e / R6f / R6g / R6h / R6i 条款；`docs/specs/SPEC-016-*.md` 新增并收口 R4a、新增 R4b；`docs/specs/SPEC-009-cli-mcp-skills-and-dsh.md` 新增 R1a（`.atp` 导入链差异）；`docs/specs/SPEC-019`..`SPEC-027` 为 9 个能力域决策记录。证据：会话 `verification/batch8/`（对当前 shim 重跑的同一探针）。
 - **非破坏性**：无提交或推送、无应用替换或启动、无插件执行或启用、无真实 profile / 数据库 / 已安装插件目录写入；真实系统状态只被**读取**（`NSScreen` / `NSEvent` / `NSWorkspace`），图标缓存只写临时目录。
 
 ### 8.3 未验证项（必须与结论一起引用）
@@ -250,7 +255,24 @@
 - 未在签名应用或真实插件上运行；主线程假设（sync op 在 WebKit scheme 回调内联执行，因此 AppKit 调用安全）来自源码阅读，非运行时观测。
 - `getFileIcon` 的宿主渲染路径由原生渲染探针（只读，临时文件已删除）+ 宿主缓存/组合测试共同覆盖，未做端到端 UI 验证。
 - 显示器真实值在主线程探针中读到过（内建 Retina 1512×982 / workArea 1512×949 / scale 2；外接 1920×1080 / scale 2；光标 DIP ≈ (1010.90, 561.49)），但这些数字依赖当次硬件与窗口布局，不作为契约。
-- 权限门仍有两处已知缺口：未知 `plugin_id` 仍放行；preload 通道 `SessionHostBridge` 仍 `check_permissions: false`。
+- 权限门原两处缺口已于 2026-12-07 关闭：未知 `plugin_id` 返回 403；preload `SessionHostBridge` 全部使用 `check_permissions: true`。测试 `spec_016_r4a_unknown_plugins_and_the_preload_bridge_are_fail_closed`。
+- 通知点击的目标解析（`clickFeatureCode` → redirect/launch）由宿主 `Notification::on_action` 实现，但没有可自动构造的 Tauri action 回调测试；已验证的是 id 分配、payload 键与 64 条注册表上限的代码路径。
+- `.atp` 导入链的差异（无执行位、无空目录、符号链接实体化）由 `spec_009_r1_atp_pack_does_not_preserve_exec_bits_empty_directories_or_links` 覆盖；直接目录导入保留 0755/0644 并拒绝内部符号链接，两条路径未做同一插件上的端到端对比。
+
+### 8.4 第四批门禁（2026-12-07）
+
+`cargo test --workspace --no-fail-fast` **436 passed / 2 failed / 0 ignored**（55 个 result block）。两个失败在 `HEAD` 上、把 js-bridge 改动 stash 后仍可复现，属既有/环境问题：`spec_016_r7_tray_quit_signals_only_the_verified_owner`（`NotOwner` vs `Signalled`）与 `spec_015_r2_pure_rust_quickjs_node_compat_runs_real_ztools_without_node`（local-ip 通知断言）。`cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --all --check`、`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` 均 exit 0。渲染端 `svelte-check` 0 error / 0 warning、`vite build` exit 0、`node --test tests/*.test.ts` 47/47；`@aitools/sdk` 类型检查 exit 0。为通过 rustc 1.100 的严格 Clippy，另在未改动功能的文件中做了 6 处兼容编辑（两处 `fetch_update` 原子操作改写、三处 SHA 分块、一处排序），行为不变。
+
+### 8.5 第五批门禁（2026-12-07，能力注册表）
+
+`cargo test --workspace --no-fail-fast` **439 passed / 2 failed / 0 ignored**（55 个 result block）。两个失败与第四批相同，均为 `HEAD` 既有问题：`spec_016_r7_tray_quit_signals_only_the_verified_owner`（`NotOwner` vs `Signalled`）与 `spec_015_r2_pure_rust_quickjs_node_compat_runs_real_ztools_without_node`（local-ip 通知断言）。`cargo clippy --workspace --all-targets -- -D warnings`、`cargo fmt --all --check`、`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` 均 exit 0。渲染端 `svelte-check` 0 error / 0 warning、`vite build` exit 0、`node --test tests/*.test.ts` 47/47；`@aitools/sdk` 类型检查 exit 0。
+
+说明：首次全量运行时有 8 个 fixture 测试因 `target/` 中遗留自旧 worktree `/private/tmp/aitools-head` 的编译产物而找不到 `plugins/builtin` / `examples` 相对路径；`cargo clean -p tauri-plugin-aitools -p aitools-cli -p aitools-core -p aitools-wasm-host -p aitools-desktop` 后单独复跑全部通过，最终全量数据为上段。该清理只删除构建缓存，不涉及源码或用户数据。
+
+新增回归：
+- `sync_surface_tests.rs::spec_016_r4b_unknown_op_and_plugin_share_one_permission_shape`：未知 op / 未知 plugin / 未声明权限的 `name`/`spec`/`reason`/文案。
+- `sync_surface_tests.rs::spec_016_r4b_capability_errors_carry_code_spec_and_member`：`screenCapture`、`simulateMouseMove`、`findInPage`、`hideMainWindowTypeString` 的 501 元数据，以及 HTTP 响应体字段。
+- `spec_015_ztools_parity.rs::spec_016_r4b_unavailable_members_are_structured_and_complete`：64 个缺失成员全部为可调用函数并抛出 `capability_unavailable`；27 个顶层成员、35 个 `ubrowser.*`、同步/Promise 两个 cloud 成员逐一检查；宿主 501 body 被装饰到 `Error`。
 
 ## 9. 建议的后续顺序（按代价从低到高）
 
@@ -260,12 +282,13 @@
 2. ~~`getFileIcon` / `getFileIconAsync` 真实化~~：已用 `NSWorkspace` + UTType 实现，R6d 现在真正可用（`SPEC-015-R6g`）。
 3. ~~显示器真实化~~：`exec_display_op` 已改真实枚举 / 光标 / 换算，`getDisplayMatching` 与两个 `*Rect` 已随之实现（`SPEC-015-R6f`）。
 5. ~~`findInPage` / `stopFindInPage`~~：宿主 501 + shim 显式抛出，不再静默返回 `false`；真正的页面内查找能力仍待补。
-6. ~~权限门补齐~~：已失败关闭（`SPEC-016-R4a`）；剩余两处缺口见 §8.3。
+6. ~~权限门补齐~~：已失败关闭（`SPEC-016-R4a`）；未知 `plugin_id` 与 preload 通道两处也于 2026-12-07 关闭（§8.3）。
 
 仍待办（按用户指示本阶段只保留方案，不动）：
 
-4. 输入注入与粘贴（**辅助功能权限**）：`simulate*`、`hideMainWindowPaste*` 与 `hideMainWindowTypeString` 一起做，避免半真半假。
-7. 定时任务 / 全局快捷键 / 插件目录 / 回收站：各自独立 spec；其中回收站是破坏性操作，需要独立权限与路径校验。
-8. `ubrowser`：独立 spec（引擎选型 + §6.3 安全边界）。
-9. `findInPage` 的真实宿主能力（WebKit 查找 API 或等效实现），把当前的显式 501 换成真实查找。
-10. 权限门剩余两处：未知 `plugin_id` 拒绝；preload 通道纳入同一张 op 表。
+4. 输入注入与粘贴（**辅助功能权限**）：`simulate*`、`hideMainWindowPaste*` 与 `hideMainWindowTypeString` 一起做，避免半真半假；决策见 `SPEC-019`（本阶段全部结构化 501，`hideMainWindowTypeString` 的剪贴板近似已撤销）。
+7. 定时任务 / 全局快捷键 / 插件目录 / 回收站：决策分别见 `SPEC-020` / `SPEC-021` / `SPEC-024` / `SPEC-022`；其中回收站已评估文件系统移动降级并明确拒绝，需原生 `NSFileManager.trashItem` 与用户确认。
+8. `ubrowser`：决策见 `SPEC-027`，本阶段明确不做（引擎选型、Cookie 隔离、源策略与下载/上传约束先行）。
+9. 屏幕捕获 / 取色 / 捕获源：决策见 `SPEC-023`；媒体 `sharp` / `runFFmpeg`：决策见 `SPEC-026`；自定义窗口与 `sendToParent`：决策见 `SPEC-025`。
+10. `findInPage` 的真实宿主能力（WebKit 查找 API 或等效实现），把当前的显式 501 换成真实查找。
+11. ~~权限门剩余两处~~：未知 `plugin_id` 已拒绝，preload 通道已纳入同一张 op 表（`SPEC-016-R4a`，2026-12-07）。

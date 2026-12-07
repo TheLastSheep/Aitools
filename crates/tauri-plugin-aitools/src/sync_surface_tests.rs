@@ -5,6 +5,7 @@ use std::path::Path;
 use serde_json::json;
 use tempfile::TempDir;
 
+use crate::protocols::handle_sync_request_with_session;
 use crate::session::required_permissions_for_op;
 use crate::session_ops::window_type_for_caller_label;
 use crate::AitoolsState;
@@ -501,4 +502,224 @@ fn spec_015_r6g_file_icon_host_op_uses_the_cache_and_invalidates_on_change() {
         err.message.contains("getFileIcon"),
         "the failure must name the op: {err:?}"
     );
+}
+
+#[test]
+fn spec_016_r4a_unknown_plugins_and_the_preload_bridge_are_fail_closed() {
+    let (_dir, state, v1_id, _v2_id, v2_bare_id) = state_with_plugins();
+    let sessions = &state.sessions;
+
+    // An unknown plugin id is denied on every op, including permission-free ones.
+    for op in ["db/get", "system/getNativeId", "window/showMainWindow"] {
+        let err = sessions
+            .check_sync_permission("missing-plugin", op)
+            .unwrap_err();
+        assert_eq!(err.status, 403, "{op}: {err:?}");
+    }
+
+    // The preload bridge now runs through the same table: a v2 manifest that declares nothing cannot
+    // reach db/get from inside the preload, and an unknown plugin cannot reach system/getNativeId.
+    let bridge = sessions.host_bridge_handler_for_test();
+    let denied = bridge
+        .db_op(&v2_bare_id, "get", json!({ "_id": "doc" }))
+        .unwrap_err();
+    assert!(
+        denied.to_string().contains("403"),
+        "preload db/get must be denied: {denied:?}"
+    );
+    let unknown = bridge
+        .system_op("missing-plugin", "getNativeId", json!({}))
+        .unwrap_err();
+    assert!(
+        unknown.to_string().contains("403"),
+        "unknown plugin must be denied through the bridge: {unknown:?}"
+    );
+    // v1 keeps compatibility through the same prior path.
+    assert!(bridge.shell_op(&v1_id, "beep", json!({})).is_ok());
+}
+
+#[test]
+fn spec_016_r4b_unknown_op_and_plugin_share_one_permission_shape() {
+    let (_dir, state, v1_id, v2_id, v2_bare_id) = state_with_plugins();
+    let sessions = &state.sessions;
+
+    let unknown_op = sessions
+        .check_sync_permission(&v1_id, "system/teleport")
+        .unwrap_err();
+    assert_eq!(unknown_op.status, 403, "{unknown_op:?}");
+    assert_eq!(unknown_op.name.as_deref(), Some("permission_denied"));
+    assert_eq!(unknown_op.spec, Some("SPEC-016-R4a"));
+    assert_eq!(unknown_op.reason, Some("unknown_op"));
+    assert!(unknown_op.message.contains("reason: unknown_op"));
+    assert!(unknown_op.message.contains("spec: SPEC-016-R4a"));
+
+    let unknown_plugin = sessions
+        .check_sync_permission("missing-plugin", "db/get")
+        .unwrap_err();
+    assert_eq!(unknown_plugin.status, 403, "{unknown_plugin:?}");
+    assert_eq!(unknown_plugin.name.as_deref(), Some("permission_denied"));
+    assert_eq!(unknown_plugin.spec, Some("SPEC-016-R4a"));
+    assert_eq!(unknown_plugin.reason, Some("unknown_plugin"));
+    assert!(unknown_plugin
+        .message
+        .contains("plugin 'missing-plugin' is not loaded"));
+
+    let undeclared = sessions
+        .check_sync_permission(&v2_id, "clipboard/readText")
+        .unwrap_err();
+    assert_eq!(undeclared.name.as_deref(), Some("permission_denied"));
+    assert_eq!(undeclared.reason, Some("permission_not_declared"));
+
+    // A known permission-free op stays allowed for the loaded v1 plugin.
+    assert!(sessions
+        .check_sync_permission(&v1_id, "system/getNativeId")
+        .is_ok());
+    // The v2 manifest that declares nothing is still denied for a sensitive op.
+    let bare = sessions
+        .check_sync_permission(&v2_bare_id, "db/get")
+        .unwrap_err();
+    assert_eq!(bare.reason, Some("permission_not_declared"));
+}
+
+#[test]
+fn spec_016_r4b_capability_errors_carry_code_spec_and_member() {
+    let (_dir, state, v1_id, _v2_id, _v2_bare_id) = state_with_plugins();
+    let sessions = &state.sessions;
+
+    let capture = sessions
+        .exec_sync_op(&v1_id, "system/screenCapture", json!({}), true)
+        .unwrap_err();
+    assert_eq!(capture.status, 501, "{capture:?}");
+    assert_eq!(capture.name.as_deref(), Some("capability_unavailable"));
+    assert_eq!(capture.spec, Some("SPEC-023-R3"));
+    assert_eq!(capture.reason, Some("not_implemented"));
+    assert!(capture.message.contains("system/screenCapture"));
+    assert!(capture.message.contains("SPEC-023-R3"));
+
+    let simulate = sessions
+        .exec_sync_op(
+            &v1_id,
+            "system/simulateMouseMove",
+            json!({ "x": 1, "y": 2 }),
+            true,
+        )
+        .unwrap_err();
+    assert_eq!(simulate.status, 501, "{simulate:?}");
+    assert_eq!(simulate.spec, Some("SPEC-019-R2"));
+    assert!(simulate.message.contains("Accessibility"));
+
+    let find = sessions
+        .exec_sync_op(&v1_id, "window/findInPage", json!({ "text": "x" }), true)
+        .unwrap_err();
+    assert_eq!(find.status, 501, "{find:?}");
+    assert_eq!(find.name.as_deref(), Some("capability_unavailable"));
+    assert_eq!(find.spec, Some("SPEC-015-R6e"));
+
+    // The former clipboard approximation is gone: this member now fails with the input-injection
+    // spec instead of hiding the window or returning `true`.
+    let typed = sessions
+        .exec_sync_op(
+            &v1_id,
+            "window/hideMainWindowTypeString",
+            json!({ "text": "should not be copied" }),
+            true,
+        )
+        .unwrap_err();
+    assert_eq!(typed.status, 501, "{typed:?}");
+    assert_eq!(typed.name.as_deref(), Some("capability_unavailable"));
+    assert_eq!(typed.spec, Some("SPEC-019-R3"));
+    assert!(typed.message.contains("no clipboard was written"));
+
+    // The HTTP body carries the same machine-readable fields the shim decorates onto its Error.
+    let denied = handle_sync_request_with_session(
+        &format!("plugin-{v1_id}"),
+        &format!("aitools-sync://{v1_id}/system/teleport"),
+        b"{}",
+        sessions,
+    );
+    assert_eq!(denied.status, 403, "{denied:?}");
+    let denied_body: serde_json::Value = serde_json::from_slice(&denied.body).unwrap();
+    assert_eq!(denied_body["name"], json!("permission_denied"));
+    assert_eq!(denied_body["spec"], json!("SPEC-016-R4a"));
+    assert_eq!(denied_body["reason"], json!("unknown_op"));
+
+    let unavailable = handle_sync_request_with_session(
+        &format!("plugin-{v1_id}"),
+        &format!("aitools-sync://{v1_id}/system/screenCapture"),
+        b"{}",
+        sessions,
+    );
+    assert_eq!(unavailable.status, 501, "{unavailable:?}");
+    let unavailable_body: serde_json::Value = serde_json::from_slice(&unavailable.body).unwrap();
+    assert_eq!(unavailable_body["name"], json!("capability_unavailable"));
+    assert_eq!(unavailable_body["spec"], json!("SPEC-023-R3"));
+    assert_eq!(unavailable_body["reason"], json!("not_implemented"));
+    assert!(unavailable_body["message"]
+        .as_str()
+        .is_some_and(|m| m.contains("system/screenCapture")));
+}
+
+#[test]
+fn spec_015_r6h_native_id_is_opaque_and_host_answers_replace_the_gaps() {
+    let (_dir, state, v1_id, _v2_id, _v2_bare_id) = state_with_plugins();
+    let sessions = &state.sessions;
+
+    let id = sessions
+        .exec_sync_op(&v1_id, "system/getNativeId", json!({}), true)
+        .unwrap();
+    let id = id.as_str().expect("native id must be a string");
+    assert_eq!(id.len(), 32, "native id must be 16 bytes of hex: {id}");
+    assert!(
+        id.chars()
+            .all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()),
+        "native id must be lowercase hex: {id}"
+    );
+    let again = sessions
+        .exec_sync_op(&v1_id, "system/getNativeId", json!({}), true)
+        .unwrap();
+    assert_eq!(
+        again.as_str(),
+        Some(id),
+        "native id must be stable per machine"
+    );
+    for leaked in [std::env::var("HOSTNAME").ok(), std::env::var("USER").ok()]
+        .into_iter()
+        .flatten()
+    {
+        if !leaked.is_empty() {
+            assert!(
+                !id.contains(&leaked),
+                "native id must not echo host identity {leaked:?}"
+            );
+        }
+    }
+
+    sessions.set_app_version("9.8.7-test");
+    let version = sessions
+        .exec_sync_op(&v1_id, "system/getAppVersion", json!({}), true)
+        .unwrap();
+    assert_eq!(version.as_str(), Some("9.8.7-test"));
+
+    // A previously silent no-op or clipboard fallback now fails explicitly.
+    let capture = sessions
+        .exec_sync_op(&v1_id, "system/screenCapture", json!({}), true)
+        .unwrap_err();
+    assert_eq!(capture.status, 501, "{capture:?}");
+    assert_eq!(capture.name.as_deref(), Some("capability_unavailable"));
+    let simulate = sessions
+        .exec_sync_op(
+            &v1_id,
+            "system/simulateKeyboardTap",
+            json!({ "key": "a" }),
+            true,
+        )
+        .unwrap_err();
+    assert_eq!(simulate.status, 501, "{simulate:?}");
+    assert_eq!(simulate.name.as_deref(), Some("capability_unavailable"));
+
+    // shellOpenPath resolves the official string contract instead of a boolean or a rejection.
+    let opened = sessions
+        .exec_sync_op(&v1_id, "shell/openPath", json!({ "path": "/tmp" }), true)
+        .unwrap();
+    assert_eq!(opened.as_str(), Some(""));
 }

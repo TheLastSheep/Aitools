@@ -694,16 +694,18 @@ impl PluginSessionManager {
                 let _ = ctl.hide_main_window();
                 Ok(json!(true))
             }
-            "hideMainWindowTypeString" => {
-                let text = payload
-                    .get("text")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
-                self.mark_main_hidden(plugin_id);
-                let _ = ctl.hide_main_window();
-                let _ = self.clipboard().set_text(text);
-                Ok(json!(true))
-            }
+            // The official contract hides the launcher and simulates typed input into the previous
+            // application. The host has no Accessibility/CGEvent input path, and the former clipboard
+            // approximation made plugins believe the text had been typed. Fail explicitly with the
+            // structured capability answer instead of hiding the window or writing the clipboard
+            // (`SPEC-019-R3`).
+            "hideMainWindowTypeString" => Err(SyncOpError::capability_unavailable(
+                "window/hideMainWindowTypeString",
+                "SPEC-019-R3",
+                "simulated typing requires the macOS Accessibility permission; no window was hidden \
+                 and no clipboard was written. Use window/hideMainWindow plus clipboard/copyText if \
+                 the user should paste manually",
+            )),
             "showMainWindow" => {
                 let _ = ctl.show_main_window();
                 Ok(json!(true))
@@ -736,11 +738,10 @@ impl PluginSessionManager {
             }
             // Recognised but not implemented: the host has no find-in-page capability, so the op fails
             // explicitly instead of being swallowed into a `false` result by the shim.
-            "findInPage" | "stopFindInPage" => Err(SyncOpError::new(
-                501,
-                format!(
-                    "window/{sub} is not implemented by this host: no find-in-page capability exists"
-                ),
+            "findInPage" | "stopFindInPage" => Err(SyncOpError::capability_unavailable(
+                format!("window/{sub}"),
+                "SPEC-015-R6e",
+                "no find-in-page capability exists; use the webview's own search UI",
             )),
             _ => Err(SyncOpError::not_found(format!(
                 "unknown window op: window/{sub}"
@@ -755,7 +756,10 @@ impl PluginSessionManager {
         }
     }
 
-    fn find_redirect_target(&self, label_or_code: &str) -> Option<(String, String)> {
+    /// Resolves a feature code, label or command text to its owning plugin and feature code.
+    ///
+    /// Used by redirects and by the notification click handler (`SPEC-015-R6i`).
+    pub(crate) fn find_redirect_target(&self, label_or_code: &str) -> Option<(String, String)> {
         let needle = label_or_code.trim();
         if needle.is_empty() {
             return None;
@@ -791,13 +795,17 @@ impl PluginSessionManager {
                 ctl.open_external(url)?;
                 Ok(json!(true))
             }
+            // Official `shellOpenPath` resolves a string: empty on success, the failure text otherwise.
+            // It never rejects, so a bad path is reported through the resolved value (`SPEC-015-R6i`).
             "openPath" => {
                 let path = payload
                     .get("path")
                     .and_then(Value::as_str)
                     .ok_or_else(|| SyncOpError::bad_request("missing path"))?;
-                ctl.open_path(path)?;
-                Ok(json!(true))
+                match ctl.open_path(path) {
+                    Ok(()) => Ok(Value::String(String::new())),
+                    Err(err) => Ok(Value::String(err.to_string())),
+                }
             }
             "showItemInFolder" => {
                 let path = payload
@@ -842,7 +850,7 @@ impl PluginSessionManager {
                 Ok(Value::String(self.resolve_file_icon(path)?))
             }
             "getAppName" => Ok(Value::String("aitools".to_string())),
-            "getAppVersion" => Ok(Value::String(env!("CARGO_PKG_VERSION").to_string())),
+            "getAppVersion" => Ok(Value::String(self.host_app_version())),
             "getNativeId" => Ok(Value::String(resolve_native_id())),
             "isDev" => Ok(json!(cfg!(debug_assertions))),
             "isMacOs" => Ok(json!(cfg!(target_os = "macos"))),
@@ -857,17 +865,23 @@ impl PluginSessionManager {
                     "primaryColor": "#6366f1"
                 }))
             }
-            "screenCapture" => {
-                // Return current image on clipboard if present, or empty string if none is captured.
-                if let Ok(Some(url)) = self.clipboard().get_image_data_url() {
-                    return Ok(Value::String(url));
-                }
-                Ok(Value::String(String::new()))
-            }
+            "screenCapture" => Err(SyncOpError::capability_unavailable(
+                "system/screenCapture",
+                "SPEC-023-R3",
+                "interactive screen capture is unavailable and there is no clipboard-image fallback; \
+                 clipboard/readImage only reads an image the user already copied",
+            )),
             "simulateKeyboardTap" | "simulateMouseMove" | "simulateMouseClick" => {
-                // Non-destructive best-effort status for ZTools input simulation APIs.
+                // Input injection needs CGEvent plus the macOS Accessibility permission, which this host
+                // does not have. Fail explicitly instead of reporting a success that never happened
+                // (`SPEC-015-R6h`, `SPEC-019-R2`).
                 let _ = (plugin_id, payload);
-                Ok(json!(true))
+                Err(SyncOpError::capability_unavailable(
+                    format!("system/{sub}"),
+                    "SPEC-019-R2",
+                    "simulated input requires the macOS Accessibility permission and no input was \
+                     injected",
+                ))
             }
             "readCurrentBrowserUrl" => {
                 let snap = capture_frontmost_snapshot();
@@ -2502,11 +2516,23 @@ fn resolve_known_path(name: &str) -> String {
     path.map_or_else(String::new, |p| p.to_string_lossy().to_string())
 }
 
+/// Answers `system/getNativeId` with an opaque, machine-scoped identifier (`SPEC-015-R6h`).
+///
+/// The official uTools contract is a hashed device identifier that is stable on one machine and reveals
+/// nothing about it. The host therefore hashes its stable local identity instead of returning the raw
+/// host name or user name; the value is deterministic across launches of the same profile.
 fn resolve_native_id() -> String {
     let host = std::env::var("HOSTNAME")
         .or_else(|_| std::env::var("USER"))
         .unwrap_or_else(|_| "aitools-local".to_string());
-    format!("aitools-{host}")
+    let mut hasher = Sha256::new();
+    hasher.update(b"aitools-native-id/v1:");
+    hasher.update(host.as_bytes());
+    let digest = hasher.finalize();
+    digest[..16]
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn detect_os_dark_mode() -> bool {

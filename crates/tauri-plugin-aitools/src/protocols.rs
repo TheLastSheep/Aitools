@@ -314,7 +314,19 @@ pub fn handle_sync_request_with_session(
     };
 
     if let Err(err) = validate_sync_caller(webview_label, &plugin_id) {
-        return ProtocolReply::json(403, &json!({ "error": err.to_string() }));
+        return ProtocolReply::json(
+            403,
+            &json!({
+                "error": true,
+                "name": "permission_denied",
+                "spec": "SPEC-016-R4a",
+                "reason": "caller_mismatch",
+                "message": format!(
+                    "permission denied (403): {} (reason: caller_mismatch; spec: SPEC-016-R4a)",
+                    err
+                ),
+            }),
+        );
     }
 
     let _span = info_span!("aitools_sync", plugin_id = %plugin_id, op = %op).entered();
@@ -347,6 +359,12 @@ pub fn handle_sync_request_with_session(
             if let Some(name) = err.name {
                 body_val["name"] = Value::String(name);
             }
+            if let Some(spec) = err.spec {
+                body_val["spec"] = Value::String(spec.to_string());
+            }
+            if let Some(reason) = err.reason {
+                body_val["reason"] = Value::String(reason.to_string());
+            }
             ProtocolReply::json(err.status, &body_val)
         }
     }
@@ -365,7 +383,19 @@ pub fn handle_sync_request(
     };
 
     if let Err(err) = validate_sync_caller(webview_label, &plugin_id) {
-        return ProtocolReply::json(403, &json!({ "error": err.to_string() }));
+        return ProtocolReply::json(
+            403,
+            &json!({
+                "error": true,
+                "name": "permission_denied",
+                "spec": "SPEC-016-R4a",
+                "reason": "caller_mismatch",
+                "message": format!(
+                    "permission denied (403): {} (reason: caller_mismatch; spec: SPEC-016-R4a)",
+                    err
+                ),
+            }),
+        );
     }
 
     let payload: SyncPayload = if body.is_empty() {
