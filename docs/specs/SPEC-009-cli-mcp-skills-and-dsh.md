@@ -13,6 +13,8 @@
   - `aitools plugin pack --sign <key_path>`: Produces a deterministic `.atp` (or `.ztp`) archive with an Ed25519 signature manifest.
   - `aitools logs export`: Exports chronological logs or diagnostic `.zip` bundles (`SPEC-010`).
 
+- **SPEC-009-R1a (Legacy import-chain fidelity):** A packed `.atp`/`.ztp` archive MUST be treated as file bytes only, and the import path MUST NOT claim metadata parity. Three differences are recorded rather than hidden: (1) Unix executable bits do not survive pack/import and the imported file is non-executable; (2) empty directories are omitted from the archive and therefore do not exist after import; (3) a symlink is dereferenced at pack time and lands as a regular file carrying the target's bytes. This is an archive-format limitation, not a security guarantee: the host does not execute archived paths directly. Importing a plugin directory directly (without an archive) is a different path and keeps its stated behavior — it writes 0755 for files that held executable intent and 0644 otherwise, and it refuses symlinks inside the plugin root. Traceability: `spec_009_r1_atp_pack_does_not_preserve_exec_bits_empty_directories_or_links` (`crates/aitools-cli/src/lib.rs`).
+
 ## 2. Bidirectional Model Context Protocol (MCP)
 
 - **SPEC-009-R2 (MCP Client Host):** `aitools` reads `<app_data_dir>/mcp_servers.json` and connects to external `stdio` or Streamable HTTP MCP servers, registering discovered tools into `aitools-ai::ToolRegistry` (`SPEC-007-R5`) with default `Tier2DestructiveOrExternal` HITL protection unless overridden by user policy.
@@ -32,6 +34,7 @@
 
 - **Status:** Core CLI, MCP stdio server, skill packs, and `.ztrace` replay implemented and verified:
   - `SPEC-009-R1`: `aitools plugin init`, `aitools plugin audit`, `aitools plugin pack --out <archive.atp> [--sign <key_path>]`, and `aitools logs export` — verified by `spec_009_r1_init_audit_and_deterministic_pack` (`crates/aitools-cli/src/lib.rs`). (`aitools plugin dev` file watcher & live IPC hot-reload pending desktop host.)
+  - `SPEC-009-R1a`: `.atp` pack/import drops executable bits, omits empty directories and materializes symlinks as regular files — verified by `spec_009_r1_atp_pack_does_not_preserve_exec_bits_empty_directories_or_links` (`crates/aitools-cli/src/lib.rs`). Direct directory import keeps 0755/0644 intent and refuses internal symlinks.
   - `SPEC-009-R3`: `aitools mcp serve --transport stdio` (`handle_mcp_request`) — verified by `spec_009_r3_mcp_server_lists_and_enforces_hitl` (`crates/aitools-cli/src/lib.rs`). (Streamable HTTP transport & external `mcp_servers.json` client host `SPEC-009-R2` pending.)
   - `SPEC-009-R4`: Official skill packs added under `skills/` (`aitools-manifest`, `aitools-wit-plugin`, `utools-to-aitools-migration`).
   - `SPEC-009-R5`: `SkillDocument::parse` & 4,000-token cap — verified by `spec_009_r5_parses_skill_md_and_caps_at_4000_tokens` (`crates/aitools-ai/src/skills.rs`).

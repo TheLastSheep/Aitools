@@ -774,6 +774,47 @@ mod tests {
     use tempfile::TempDir;
 
     #[test]
+    fn spec_009_r1_atp_pack_does_not_preserve_exec_bits_empty_directories_or_links() {
+        let dir = TempDir::new().unwrap();
+        let plugin_dir = dir.path().join("pack-plugin");
+        init_plugin(&plugin_dir, "Pack Plugin", PluginTemplate::LegacyCompat).unwrap();
+        let script = plugin_dir.join("bin").join("run.sh");
+        fs::create_dir_all(script.parent().unwrap()).unwrap();
+        fs::write(&script, b"#!/bin/sh\necho inert\n").unwrap();
+        fs::create_dir_all(plugin_dir.join("assets").join("empty")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{symlink, PermissionsExt};
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+            symlink("index.html", plugin_dir.join("main-link.html")).unwrap();
+        }
+
+        let atp = dir.path().join("pack.atp");
+        pack_plugin(&plugin_dir, &atp, None).unwrap();
+        let imported = dir.path().join("imported");
+        legacy_import::import_legacy(&atp, &imported).unwrap();
+
+        // `.atp` records file bytes only: executable intent is lost on round-trip.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(imported.join("bin/run.sh"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o111, 0, "the exec bit must not survive pack/import");
+        }
+        // Empty directories never enter the archive.
+        assert!(!imported.join("assets/empty").exists());
+        // Links are dereferenced at pack time and land as regular files.
+        #[cfg(unix)]
+        assert!(!fs::symlink_metadata(imported.join("main-link.html"))
+            .unwrap()
+            .file_type()
+            .is_symlink());
+    }
+
+    #[test]
     fn spec_009_r1_init_audit_and_deterministic_pack() {
         let dir = TempDir::new().unwrap();
         let plugin_dir = dir.path().join("my-plugin");
