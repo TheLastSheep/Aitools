@@ -1,0 +1,8 @@
+{
+  "_id": "ZTOOLS/settings-general",
+  "_rev": "1-synthetic-host",
+  "data": {
+    "theme": "dark",
+    "showTrayIcon": true
+  }
+}

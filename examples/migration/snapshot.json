@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "source": "ztools",
+  "settings": {
+    "theme": "dark"
+  },
+  "plugins": [
+    {
+      "source_plugin_id": "demo-notes__dev",
+      "target_plugin_id": "demo-notes__dev",
+      "data_class": "non_sensitive",
+      "documents": [
+        {
+          "id": "welcome",
+          "value": {
+            "title": "Offline migration rehearsal",
+            "body": "Synthetic example only. No account, session or credentials.",
+            "tags": ["example", "non-sensitive"]
+          }
+        }
+      ],
+      "attachments": []
+    }
+  ]
+}

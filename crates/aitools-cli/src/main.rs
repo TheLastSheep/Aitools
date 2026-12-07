@@ -1,6 +1,10 @@
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
+use aitools_cli::legacy_import::{import_legacy, inspect_legacy};
+use aitools_cli::offline_migration::{
+    apply_bundle, export_snapshot, export_ztools, init_sandbox, preview_bundle, rollback_sandbox,
+};
 use aitools_cli::relay_serve::{relay_serve, RelayServeConfig};
 use aitools_cli::{
     analyze_logs_dir, audit_plugin, export_logs, import_diag_to_ztrace, init_plugin,
@@ -20,6 +24,11 @@ enum Commands {
     Plugin {
         #[command(subcommand)]
         action: PluginCommands,
+    },
+    /// Offline, non-sensitive configuration/data migration rehearsal; never a live profile.
+    Migration {
+        #[command(subcommand)]
+        action: MigrationCommands,
     },
     Logs {
         #[command(subcommand)]
@@ -67,6 +76,64 @@ enum PluginCommands {
         dir: PathBuf,
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    /// Read-only JSON preflight of v1 directories, ASAR/sidecars, zTools ZPX/ZIP, aitools .atp packs or collections (no runtime parity claim).
+    InspectLegacy {
+        source: PathBuf,
+    },
+    /// Materialize one offline v1 directory, ASAR/sidecar, zTools ZPX/ZIP or aitools .atp pack; no registration/execution. Rescan after success.
+    ImportLegacy {
+        source: PathBuf,
+        /// New destination directory; its parent must already exist.
+        #[arg(long)]
+        out: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum MigrationCommands {
+    /// Export a reviewed version-1 logical JSON snapshot, not a raw database or account profile.
+    Export {
+        source: PathBuf,
+        /// New bundle file; never overwrites existing output.
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Export explicitly selected zTools single-record JSON files; no live DB access or attachment bytes.
+    ExportZtools {
+        /// Version-1 selection manifest; raw exports must be adjacent regular files.
+        selection: PathBuf,
+        /// New R6 bundle file; review non-sensitive values before export.
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Create a new isolated rehearsal workspace (existing directories are refused).
+    InitSandbox {
+        #[arg(long)]
+        out: PathBuf,
+    },
+    /// Read-only changes/conflicts and fingerprint; does not open a live database.
+    Preview {
+        bundle: PathBuf,
+        #[arg(long)]
+        sandbox: PathBuf,
+    },
+    /// Apply only to a managed sandbox, retaining the previous generation as a backup.
+    Apply {
+        bundle: PathBuf,
+        #[arg(long)]
+        sandbox: PathBuf,
+        /// Fingerprint from preview; stale or conflicting previews are refused.
+        #[arg(long)]
+        expect: String,
+    },
+    /// Restore the preceding verified generation without deleting backups.
+    Rollback {
+        #[arg(long)]
+        sandbox: PathBuf,
+        /// Current generation identifier; refuse if it or its contents changed.
+        #[arg(long)]
+        expect: String,
     },
 }
 
@@ -164,6 +231,53 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             PluginCommands::Migrate { dir, out } => {
                 let report = migrate_legacy_plugin(&dir, out.as_deref())?;
                 println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+            PluginCommands::InspectLegacy { source } => {
+                let report = inspect_legacy(&source)?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+            PluginCommands::ImportLegacy { source, out } => {
+                let report = import_legacy(&source, &out)?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
+        },
+        Commands::Migration { action } => match action {
+            MigrationCommands::Export { source, out } => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&export_snapshot(&source, &out)?)?
+                );
+            }
+            MigrationCommands::ExportZtools { selection, out } => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&export_ztools(&selection, &out)?)?
+                );
+            }
+            MigrationCommands::InitSandbox { out } => {
+                println!("{}", serde_json::to_string_pretty(&init_sandbox(&out)?)?);
+            }
+            MigrationCommands::Preview { bundle, sandbox } => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&preview_bundle(&bundle, &sandbox)?)?
+                );
+            }
+            MigrationCommands::Apply {
+                bundle,
+                sandbox,
+                expect,
+            } => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&apply_bundle(&bundle, &sandbox, &expect)?)?
+                );
+            }
+            MigrationCommands::Rollback { sandbox, expect } => {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&rollback_sandbox(&sandbox, &expect)?)?
+                );
             }
         },
         Commands::Logs { action } => match action {

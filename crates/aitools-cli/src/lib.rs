@@ -18,6 +18,8 @@ use zip::write::SimpleFileOptions;
 use zip::{DateTime as ZipDateTime, ZipWriter};
 
 pub mod collab_activity;
+pub mod legacy_import;
+pub mod offline_migration;
 pub mod relay_serve;
 
 const MAX_PLUGIN_BUNDLE_BYTES: u64 = 10 * 1024 * 1024; // 10 MB

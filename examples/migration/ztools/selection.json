@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "format": "ztools-single-record-exports",
+  "settings": [
+    { "file": "settings.json", "fields": ["theme"] }
+  ],
+  "plugins": [
+    {
+      "source_plugin_id": "demo-notes__dev",
+      "target_plugin_id": "demo-notes__dev",
+      "data_class": "non_sensitive",
+      "documents": [
+        { "file": "prefs.json", "id": "prefs" },
+        { "file": "welcome.json", "id": "welcome" }
+      ]
+    }
+  ]
+}

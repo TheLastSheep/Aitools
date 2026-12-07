@@ -1,0 +1,8 @@
+{
+  "_id": "PLUGIN/demo-notes__dev/prefs",
+  "_rev": "3-synthetic-prefs",
+  "value": {
+    "sort": "title",
+    "compact": true
+  }
+}
