@@ -22,12 +22,21 @@ struct WorkerSlot;
 
 impl WorkerSlot {
     fn try_acquire() -> Option<Self> {
-        ACTIVE_HOST_CALLS
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |active| {
-                (active < MAX_ACTIVE_HOST_CALLS).then_some(active + 1)
-            })
-            .ok()
-            .map(|_| Self)
+        let mut active = ACTIVE_HOST_CALLS.load(Ordering::Acquire);
+        loop {
+            if active >= MAX_ACTIVE_HOST_CALLS {
+                return None;
+            }
+            match ACTIVE_HOST_CALLS.compare_exchange_weak(
+                active,
+                active + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Some(Self),
+                Err(actual) => active = actual,
+            }
+        }
     }
 }
 

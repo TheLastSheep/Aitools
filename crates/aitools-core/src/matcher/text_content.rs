@@ -43,10 +43,16 @@ pub struct FixedTextRuleMatch {
 /// Returns a budget error when all revision values have been issued.
 pub(super) fn next_index_revision() -> crate::Result<u32> {
     static NEXT: AtomicU32 = AtomicU32::new(0);
-    NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
-        current.checked_add(1)
-    })
-    .map_err(|_| crate::AitoolsError::BudgetExceeded("Fixed text index revisions exhausted".into()))
+    let mut current = NEXT.load(Ordering::Relaxed);
+    loop {
+        let next = current.checked_add(1).ok_or_else(|| {
+            crate::AitoolsError::BudgetExceeded("Fixed text index revisions exhausted".into())
+        })?;
+        match NEXT.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return Ok(next),
+            Err(actual) => current = actual,
+        }
+    }
 }
 
 /// Indexes nonblank typed command labels by declaration position.

@@ -77,7 +77,7 @@ pub fn project_search_view(hits: &[LauncherHit], query: &str) -> LauncherSearchV
                 )
             })
             .collect();
-        ranked.sort_by(|a, b| b.1.cmp(&a.1));
+        ranked.sort_by_key(|a| std::cmp::Reverse(a.1));
         view.list = ranked.into_iter().map(|(index, _)| index).collect();
     }
     view

@@ -1837,7 +1837,7 @@ fn md5_digest(input: &[u8]) -> [u8; 16] {
     msg.extend_from_slice(&bit_len.to_le_bytes());
 
     let (mut a0, mut b0, mut c0, mut d0) = (0x6745_2301_u32, 0xefcd_ab89, 0x98ba_dcfe, 0x1032_5476);
-    for chunk in msg.chunks_exact(64) {
+    for chunk in msg.as_chunks::<64>().0 {
         let mut m = [0_u32; 16];
         for (i, w) in m.iter_mut().enumerate() {
             let j = i * 4;
@@ -1890,9 +1890,9 @@ fn sha1_digest(input: &[u8]) -> [u8; 20] {
         0xc3d2_e1f0,
     );
 
-    for chunk in msg.chunks_exact(64) {
+    for chunk in msg.as_chunks::<64>().0 {
         let mut w = [0_u32; 80];
-        for (slot, bytes) in w[..16].iter_mut().zip(chunk.chunks_exact(4)) {
+        for (slot, bytes) in w[..16].iter_mut().zip(chunk.as_chunks::<4>().0) {
             *slot = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
         }
         for i in 16..80 {
