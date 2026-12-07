@@ -11,6 +11,9 @@
 | SPEC-015-R7 | 真实 QuickJS fixture：同一插件的 `list`、`none`、HTML 特性分流；列表搜索和选择保留原始 action；旧 session 失效。另有首次 `pluginEnter` 单次消费回归。 | fixture 通过不等于真实 OCR 插件在正式包中通过；首次投递测试不是 WebKit 首屏测试。 |
 | SPEC-016-R2b | 宿主用真实文件/目录元数据执行规则；验证数量、大小写扩展名、Unicode、路径顺序、相对路径拒绝、启动重验及过滤词不污染载荷。 | 文件来源为测试 fixture；没有验证 Finder 真实拖入，也不覆盖原生剪贴板文件/图像。 |
 | SPEC-016-R2c / SPEC-017-R3c | 正式渲染器实现 PNG/JPEG 图片 chip；搜索不传字节，启动重验目标命令及图像大小和格式。QuickJS fixture 验证原始 `img` data URL 随 `enter` 和过滤传递；TS 验证延迟读取、超限拒绝和过期结果丢弃。 | 不是系统剪贴板或真实 OCR 识别结果。 |
+| SPEC-005-R4d / SPEC-016-R2f / SPEC-017-R3e | `d99bb0d3…debf` 的签名候选和实际安装路径各通过 `regex` 和 `over` 两种系统文本粘贴，匹配标题、二次筛选、点击、QuickJS 原文和关联日志均有证据。 | 初版每个功能展示一条匹配规则。Apple Silicon 隔离配置和测试插件。 |
+| SPEC-005-R4e / SPEC-016-R2g / SPEC-017-R3e | `a1cda3d4…8aa7` 的签名候选和实际安装路径各通过三条重叠规则链路，验证聚合分组、列表筛选、鼠标和回车启动、所选规则以及完整原文。 | Apple Silicon 隔离配置和测试插件。其他平台及用户使用验收待覆盖。 |
+| SPEC-005-R4f / SPEC-016-R2h / SPEC-017-R3e | `11bb089d…3363` 的签名候选和实际安装路径验证文本、文件、PNG 的全拼和首字母筛选，并核对点击后的原始附件载荷。 | Apple Silicon 隔离配置和测试插件。安装态首次文件回执超时，两次重新验证通过。 |
 | SPEC-016-R3 | 正式包隐藏启动后，`open -a <app>` 重开运行中的无可见窗口实例，实测启动器可见。 | 不是 `Alt+Space` 命中或首帧耗时证据。 |
 | SPEC-017-R3b | TS 异步乱序/失效测试及 Rust 源码契约检查通过；浏览器中模拟 Tauri 事件和 IPC 验证最新查询、拖拽遮罩、文件筛选、启动载荷及原位列表过滤。 | 浏览器结果是模拟 IPC；不能当作系统拖入或真实 OCR 列表证据。 |
 
@@ -1003,10 +1006,32 @@ PID 绑定诊断包为 **7,253,556 B**，SHA-256：`73c3ab9a24c25dc6a128a65fc4fc
 - 13 个插件的 `preload` 在源码目录的清单路径下不存在（需构建产物，如 `json-formatter`、`sql-formatter`、`web-quick-open` 在 `public/`，`image-batch-studio`、`pasteboard-pro` 在 `dist/`），静态排查未覆盖，需按构建后目录复核。
 - 局限：正则匹配，可能漏掉拼接路径或懒加载；没有实际加载任何插件，结果不代表可用或不可用。
 
+### 内嵌设置视图与 mainPush 交互样式对齐（2026-12-01，已实现、测试验证、未验收）
+
+- 问题：主搜索模式下点击右上角头像或按 `Cmd/Ctrl+,` 无法打开设置，之前未接线的 `SettingsPanel.svelte` 与 `launcherSettings.ts` 处于未接入状态；同时 `mainPush` 列表存在 `.push-content` 横向并排（缺少 `flex-direction: column`）、分组标题未渲染 `groupIcon`、`item.title` 缺少高亮、`activeSearchFlatIndex` 在 `mainPush` 行返回 `-1` 导致 `aria-activedescendant` 与滚动失同步、以及已粘贴图片芯片缺少图标等问题。
+- 改动（`SPEC-017-R3g`）：在 `launcher.svelte.ts` 与 `App.svelte` 接入内嵌 `SettingsPanel`（外观主题、聚合/列表视图、ZTools 插件同步与错误提示、DSH 入口、平台快捷键一览），支持点击头像、`Cmd/Ctrl+,` 与右键菜单切换，以及 `Escape` 优先关闭与隐藏搜索网格按键屏蔽；在 `mainPush.ts` 新增 `resolveActiveSearchOptionId`，并修复 `App.svelte` 中 `mainPush` 标题图标、纵向堆叠布局、副标题高亮、窗口尺寸/`aria-expanded` 同步与粘贴图片芯片图标。
+- 证据：`node --test packages/renderer-svelte/tests/*.test.ts` **18/18** 通过、`svelte-check` 0 错误/0 警告、`vite build` 通过；`cargo test -j 2 -p tauri-plugin-aitools --lib` **92/92** 通过（含 `spec_017_r3g_settings_entry_wires_shortcut_avatar_and_escape`）、`cargo test -j 2 -p aitools-desktop` **14/14** 通过；`tauri-plugin-aitools` 与 `aitools-desktop` 全目标严格 Clippy、`rustfmt --check`、`git diff --check` 均通过。
+- 未验证：未在签名包或实际 WebKit/桌面窗口中进行视觉与交互手测（包括与 ZTools 屏幕并排比对及主搜索动态高度实测）。
+
+<a id="installed-click-hang"></a>
+### 已安装旧包点击卡死修复（2026-12-01 会话，原生复验通过、待用户验收）
+
+- 用户确认触发点为「点击搜索结果或插件」。旧安装包的直接证据是插件启动后主线程在 WebKit 消息回调内等待互斥锁；应用内部帧未符号化，不能由这次采样直接识别具体函数或同一把锁。结合旧包版本差异、既有 `SPEC-015-R7a` 的同步插件 IPC/WebView 钩子重入机制与下方新旧对照，判断与先前已修复的启动锁问题一致。此次交付把含已有异步修复的源码打包更新到实际安装位置，没有另改运行时代码或切换实验默认入口。接续开发分支为 `codex/fix-launcher-click-hang`，前一轮设置与 mainPush 的全部未提交改动保留。
+- 旧 `aitools.app` 主执行文件为 **13,418,496 B**，SHA-256 `0733ba17486d3d683d01fee7e98b2583b1e4c1dac85cb7271d747555b6ed7673`；本轮普通 Svelte 候选和更新后的安装文件均为 **13,702,880 B**，SHA-256 `553165c3717902562074774516edff1f3bc62440a35fa6ac59b24732f3cd4ef2`。两个 bundle 均无 native owner/worker；候选 release features 为空。构建、严格 ad-hoc 签名检查通过；此大小为执行文件，不是安装器或 RSS 测量，应用未公证或发布。
+- **旧包 red：** 原生诊断采用现有 `launcher_smoke.py` 的原样合成 HTML 插件、隔离 HOME、默认无参数启动与固定 `RUST_LOG=info`。键盘启动进入 `quickjs_cold_start` 后没有首个 HTML 标记，主线程 **1,672/1,672** 个样本处于 WebKit 消息回调中的 mutex wait。随后 CUA 截图确认实际可见的 `smokewindow` 卡片，真实鼠标点击后 AX 读取超时，主线程 **1,668/1,668** 个样本为同一 `WebKit::didPostMessage → ScriptMessageHandlerDelegate → _pthread_mutex_firstfit_lock_wait → __psynch_mutexwait` 路径，复现用户所述未响应。
+- **候选 green：** 相同 fixture 与启动参数，CUA 对截图中的同一卡片进行真实点击，读到真实插件 WebView 的 `SMOKE WINDOW ENTER`。控制器允许最多 120 秒用于界面观测和操作，看到首标记后才解除暂停、继续原 **8 秒**标记断言；因此该断言验证标记仍存在，不证明点击到响应在 8 秒内。再次 OS 唤醒并通过 Enter 进入另一个特性，同一文档精确显示 `SMOKE WINDOW ENTER REUSE`，harness 退出 **0**。复用步骤为键盘输入，不能写成第二次鼠标点击验证。
+- **安装与复验：** 完整旧 app 与现有 `dev.aitools.desktop` profile 已备份到本机 `~/Library/Application Support/aitools-recovery/click-hang-fRqUlyzm/`，备份 profile 的逐文件比较通过。验签和 hash 后安全替换 `/Applications/aitools.app`，再从这个实际安装路径用全新隔离 HOME 重做真实鼠标点击与同文档复用，两项均通过，harness 退出 **0**。所有测试自有进程已退出；未修改系统权限、ZTools 或真实插件文件。
+- **源码定向回归：** `cargo test -j 2 -p tauri-plugin-aitools --lib spec_015_r7a_launch_ipc_defers_work_after_the_host_guard` 为 **1 passed / 0 failed**，`git diff --check` 通过。前一轮 18 Node、92 tauri lib、14 desktop、Svelte/check/build/Clippy 的结果保留原记录，本轮没有把它们重复计为新实测。
+- **驱动排障边界：** 初次默认日志级别没有观测到 startup INFO，未到点击；早期模糊 AXStaticText 匹配实际点到输入框文字，没有派发启动，主线程正常等待事件。过严窗口 layer 守卫及一次唤醒可见性超时也都发生在点击前。这些试跑保留为测试驱动问题，不计入应用卡死证据；CUA 依据当次可见截图定位，没有沿用猜测坐标。
+- **本机证据：** `/tmp/aitools-click-ab-vmtg2ym_/README.md` 记录 red/green 控制过程，`old-click-observe/cua-click.sample.txt` 与 `old-enter-info/candidate.sample.txt` 保存旧包调用栈，`new-click-observe/` 与 `installed-new-click/` 保存候选/安装态通过日志及身份；构建和定向回归日志位于 `/tmp/aitools-click-hang-build-VZkZm1/`。原始截图/日志仅在本机，不纳入仓库。
+- **验收边界：** 已验证 Apple Silicon macOS 的合成插件点击、HTML 首次投递及同文档复用，没有验证所有真实插件、数据迁移回退、物理输入/IME、签名性能门槛或完整 ZTools 平替。此修复不改变下列仍开放的验收项。
+
 ## 下一轮验收清单
 
-1. **正式包插件交互**：标准签名基线通过原生单目录/多目录选择、Save 路径返回和本地回环 OCR；上游设置列表已验证选中刷新与持久化，另一上游列表已验证随输入实际更换结果。还需覆盖其他媒体来源及更多实际插件。索引命中或 QuickJS 加载单独不算通过。
-2. **Finder 原生拖入**：对受控文件和目录分别验证进入遮罩、离开取消、多个路径顺序、匹配命令、插件收到的类型和完整路径。用合成 Tauri 事件得到的结果仅保留为渲染器回归。
+当前普通 Svelte 包为 `11bb089d…3363`，实际安装路径通过文本、文件、PNG 的拼音筛选和原始载荷校验。`a1cda3d4…8aa7` 验证了重叠文本规则的展示、筛选和分别启动，`3341a7a3…93f9` 验证了 Finder 文件复制粘贴和多项拖放顺序，`2fb5ccbc…b304` 验证了三种系统图片粘贴和原版 OCR。已有 RSS 数据来自 `d4672498…e6da` 的空闲进程组，峰值 102.86 MB，超过 45 MB 门槛。原生唤醒、当前包 RSS 和整体替代范围仍待验收。见 [ZTools 使用体验体检与对齐](ztools-usage-check.md)。
+
+1. **正式包插件交互**：标准签名基线通过原生单目录/多目录选择、Save 路径返回和本地回环 OCR；上游设置列表已验证选中刷新与持久化，另一上游列表已验证随输入实际更换结果。`2fb5ccbc…b304` 用原版 `ocr-new` 与回环 Apple Vision 验证 PNG、TIFF、JPEG 系统粘贴、标题筛选及点击后窗口识别结果。其他 OCR 引擎及更广插件样本仍待验证。见 [原版 OCR 记录](ztools-usage-check.md#续接图片命令标题与原版-ocr)。
+2. **Finder 文件拖入与粘贴**：`3341a7a3…93f9` 的实际安装路径通过实际 Finder `Cmd+C` → 非空查询上的 `Cmd+V`、混合规则标题和点选，插件载荷顺序与系统剪贴板一致，原剪贴板逐字节恢复。三次真实混合拖放补齐了源端与插件的顺序对照，覆盖文件在前和目录在前两种顺序。单文件、目录和拖离取消见前序记录。见 [Finder 拖放顺序复核](ztools-usage-check.md#finder-拖放顺序复核)。
 3. **正式入口与性能**：当前签名包仍失败。未打包对照已从同一原生入口分派 ToDo HTML、两款未修改的上游列表及合成无界面结果。仍需扩大兼容覆盖并接入正式入口；不继承签名或物理输入验收。已把普通字段绘制从主要等待里分离，焦点确认后强制绘制也未证明有益。当前延迟窗失败于目标枚举、早于建流和发键；下一步先取得可在发键前建立且仅覆盖确切 owner 的观测路径，在同一签名候选得到合格样本后再跑分位数门禁。接入正式入口前还需自然时序交接压力和进一步的进程故障恢复（包括可见确认前和所有者退出）。不要用 eager 对照或低内存原型稳态估算正式性能。之后对同一签名包跑完无选区和真实选区复制的连续门禁，分别采集首次空闲、插件活动、交接重叠及使用后稳定 RSS，另记私有占用。物理首键、系统 IME／死键仍须验证。
 4. **替代范围**：逐一验证真实插件的安装、窗口、列表、持久化及平台依赖；索引不等于兼容。缺根清单样本、原插件数据/全局设置迁移、Windows/Linux 和原生剪贴板文件/图像仍待验证或实现。
 
