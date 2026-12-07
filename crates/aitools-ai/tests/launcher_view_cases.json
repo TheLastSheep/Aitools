@@ -1,0 +1,23 @@
+{
+  "hits": [
+    ["p", "z", "Other", null, 90, 0, "exact", null],
+    ["p", "a", "calc helper", null, 30, 0, "prefix", null],
+    ["p", "b", "CALC", null, 10, 0, "exact", null],
+    ["system-apps", "c", "OtherApp", "app", 10, 10, "fuzzy", "/Applications/Sample.app"],
+    ["p", "d", "Other high", null, 100, 20, "contains", null],
+    ["p", "e", "Other low", null, 80, 20, "contains", null],
+    ["p", "f", "Other tie", null, 80, 20, "contains", null],
+    ["p", "b", "calc exact duplicate", null, 1000, 1000, "prefix", null],
+    ["p", "g", "Over", null, 15, 0, "OVER", null],
+    ["p", "h", "Regex", null, 25, 0, "ReGeX", null],
+    ["system-apps", "alias", "OtherApp", "app", 999, 1000, "contains", "/Applications/Sample.app"]
+  ],
+  "partitions": {"best_search_results": [0,1,2,3,4,5,6,7,10], "best_matches": [9], "recommendations": [8]},
+  "queries": [
+    {"query": " \ufeffCaLc \n", "list": [2,1,3,4,5,6,0,9,8]},
+    {"query": "", "list": [0,1,2,3,4,5,6,8,9]},
+    {"query": "\ufeff", "list": [0,1,2,3,4,5,6,8,9]},
+    {"query": "\u0085", "list": [3,4,5,6,0,1,9,8,2]},
+    {"query": "Other", "list": [0,3,4,5,6,1,9,8,2]}
+  ]
+}

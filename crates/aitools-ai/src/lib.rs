@@ -9,6 +9,7 @@ pub mod context_fusion;
 pub mod harness;
 pub mod hitl;
 pub mod launcher;
+pub mod launcher_view;
 pub mod mcp_client;
 pub mod planner;
 pub mod registry;

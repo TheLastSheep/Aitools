@@ -1,6 +1,9 @@
 //! Dual-mode launcher decision engine (`SPEC-007-R1`, `SPEC-007-R2`).
 
-use aitools_core::{FeatureEntry, FeatureSearchIndex, MatchResult};
+use aitools_core::{
+    matcher::{FixedTextRuleRef, LabelPinyin},
+    FeatureEntry, FeatureMeta, FeatureSearchIndex, MatchResult,
+};
 use serde::{Deserialize, Serialize};
 
 pub const DETERMINISTIC_CONFIDENCE_THRESHOLD: f64 = 0.45;
@@ -16,6 +19,9 @@ pub enum LauncherDecision {
         matches: Vec<LauncherHit>,
         /// Normalized top match confidence in `0.0..=1.0`.
         top_confidence: f64,
+        /// Optional host projection computed after source filtering and usage enrichment.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        view: Option<crate::launcher_view::LauncherSearchView>,
     },
     /// Launcher promoted the query into the AI Agent flow.
     PromoteToAgent {
@@ -49,6 +55,9 @@ pub struct LauncherHit {
     pub plugin_id: String,
     /// Primary human-readable label for display.
     pub label: String,
+    /// Optional display-label keys for secondary attachment filtering.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label_pinyin: Option<LabelPinyin>,
     /// Owning plugin or application display name.
     pub plugin_name: String,
     /// Concise feature description for secondary row text.
@@ -63,6 +72,9 @@ pub struct LauncherHit {
     pub score: i32,
     /// Match category (`"exact"`, `"prefix"`, `"pinyin"`, `"regex"`, `"over"`, `"contains"`, `"fuzzy"`, `"files"`, `"img"`).
     pub match_type: String,
+    /// Exact declaration for a fixed-text match in the current index.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_rule: Option<FixedTextRuleRef>,
     /// Normalized confidence in `0.0..=1.0`.
     pub confidence: f64,
     /// Human-readable explanation / subtitle matching `FeatureEntry::explain`.
@@ -101,12 +113,14 @@ impl LauncherHit {
             feature_code: feature_code.into(),
             plugin_id: plugin_id.clone(),
             label: label.into(),
+            label_pinyin: None,
             plugin_name: plugin_id,
             description: String::new(),
             icon: None,
             kind: None,
             score,
             match_type: match_type.into(),
+            text_rule: None,
             confidence,
             explain: String::new(),
             icon_is_dark: None,
@@ -169,8 +183,14 @@ impl LauncherHit {
     /// Constructs an enriched [`LauncherHit`] using metadata retained in `index`.
     #[must_use]
     pub fn from_match_with_index(m: MatchResult, index: &FeatureSearchIndex) -> Self {
+        let meta = index.feature_meta_for_match(&m);
+        Self::from_match_with_metadata(m, meta)
+    }
+
+    /// Constructs a hit from metadata already resolved by the matcher.
+    #[must_use]
+    pub fn from_match_with_metadata(m: MatchResult, meta: Option<FeatureMeta>) -> Self {
         let confidence = (f64::from(m.score) / 100.0).clamp(0.0, 1.0);
-        let meta = index.feature_meta(&m.plugin_id, &m.feature_code);
         let kind = infer_hit_kind(&m.plugin_id, &m.feature_code);
         let (label, plugin_name, icon, explain) = match meta {
             Some(meta) => (meta.label, meta.plugin_name, meta.icon, meta.explain),
@@ -185,12 +205,14 @@ impl LauncherHit {
             feature_code: m.feature_code,
             plugin_id: m.plugin_id,
             label,
+            label_pinyin: None,
             plugin_name,
             description: explain.clone(),
             icon,
             kind,
             score: m.score,
             match_type: m.match_type.to_string(),
+            text_rule: None,
             confidence,
             explain,
             icon_is_dark: None,
@@ -218,6 +240,7 @@ impl From<MatchResult> for LauncherHit {
         let kind = infer_hit_kind(&m.plugin_id, &m.feature_code);
         Self {
             label: m.feature_code.clone(),
+            label_pinyin: None,
             plugin_name: m.plugin_id.clone(),
             description: String::new(),
             icon: None,
@@ -226,6 +249,7 @@ impl From<MatchResult> for LauncherHit {
             plugin_id: m.plugin_id,
             score: m.score,
             match_type: m.match_type.to_string(),
+            text_rule: None,
             confidence,
             explain: String::new(),
             icon_is_dark: None,
@@ -306,6 +330,7 @@ pub fn evaluate_launcher_input(
     Ok(LauncherDecision::DeterministicResults {
         matches: hits,
         top_confidence,
+        view: None,
     })
 }
 
@@ -348,6 +373,7 @@ mod tests {
             LauncherDecision::DeterministicResults {
                 matches,
                 top_confidence,
+                ..
             } => {
                 assert!(*top_confidence >= 0.9);
                 assert_eq!(matches[0].label, "Calculator");
