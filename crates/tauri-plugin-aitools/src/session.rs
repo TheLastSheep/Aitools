@@ -953,6 +953,8 @@ pub struct PluginSessionManager {
     pub(crate) http_client: reqwest::Client,
     pub(crate) execution_mode: RwLock<PreloadExecutionMode>,
     pub(crate) app_version: RwLock<Option<String>>,
+    /// Opt-in error spool (`SPEC-028`); `None` until the desktop runtime enables it.
+    pub(crate) error_telemetry: RwLock<Option<Arc<aitools_telemetry::errors::ErrorTelemetry>>>,
     pub(crate) base_features: RwLock<Vec<FeatureEntry>>,
     pub(crate) loaded_plugins: RwLock<HashMap<String, LoadedPlugin>>,
     pub(crate) plugin_enablement: Arc<crate::plugin_enablement::PluginEnablement>,
@@ -1012,6 +1014,7 @@ impl PluginSessionManager {
             http_client,
             execution_mode: RwLock::new(execution_mode),
             app_version: RwLock::new(None),
+            error_telemetry: RwLock::new(None),
             base_features: RwLock::new(deps.initial_features.to_vec()),
             loaded_plugins: RwLock::new(HashMap::new()),
             plugin_enablement,
@@ -1538,6 +1541,13 @@ impl PluginSessionManager {
             };
         }
         PreloadCapabilities::all()
+    }
+
+    /// Attaches the opt-in error spool (`SPEC-028-R8`). Without it every record call is a no-op.
+    pub fn set_error_telemetry(&self, telemetry: Arc<aitools_telemetry::errors::ErrorTelemetry>) {
+        if let Ok(mut guard) = self.error_telemetry.write() {
+            *guard = Some(telemetry);
+        }
     }
 
     /// Records the packaged application version once the live app handle is attached (`SPEC-015-R6i`).

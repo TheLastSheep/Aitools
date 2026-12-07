@@ -73,6 +73,63 @@ impl PluginSessionManager {
         check_permissions: bool,
         caller_label: Option<&str>,
     ) -> std::result::Result<Value, SyncOpError> {
+        let payload_bytes = serde_json::to_vec(&payload).map_or(0, |bytes| bytes.len() as u64);
+        let result = self.dispatch_sync_op_with_caller(
+            plugin_id,
+            op,
+            payload,
+            check_permissions,
+            caller_label,
+        );
+        if let Err(error) = &result {
+            self.record_sync_error(plugin_id, op, error, caller_label, payload_bytes);
+        }
+        result
+    }
+
+    /// Records a failed sync answer in the opt-in error spool (`SPEC-028-R8`). A missing spool is a
+    /// no-op; the payload is passed only as a byte count and never stored.
+    fn record_sync_error(
+        &self,
+        plugin_id: &str,
+        op: &str,
+        error: &SyncOpError,
+        caller_label: Option<&str>,
+        payload_bytes: u64,
+    ) {
+        let Some(telemetry) = self
+            .error_telemetry
+            .read()
+            .ok()
+            .and_then(|guard| guard.clone())
+        else {
+            return;
+        };
+        telemetry.record(aitools_telemetry::errors::ErrorReport {
+            name: error.name.clone(),
+            status: error.status,
+            spec: error.spec.map(str::to_string),
+            reason: error.reason.map(str::to_string),
+            member: op.to_string(),
+            plugin_id: Some(plugin_id.to_string()),
+            app_version: self.host_app_version(),
+            surface: if caller_label.is_some() {
+                "sync-protocol".to_string()
+            } else {
+                "host-bridge".to_string()
+            },
+            payload_bytes,
+        });
+    }
+
+    fn dispatch_sync_op_with_caller(
+        &self,
+        plugin_id: &str,
+        op: &str,
+        payload: Value,
+        check_permissions: bool,
+        caller_label: Option<&str>,
+    ) -> std::result::Result<Value, SyncOpError> {
         let _span = info_span!("sync_op", plugin_id = %plugin_id, op = %op).entered();
         let _permit = self
             .plugin_enablement

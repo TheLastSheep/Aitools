@@ -29,6 +29,8 @@ use tracing_subscriber::EnvFilter;
 use zip::write::SimpleFileOptions;
 use zip::ZipWriter;
 
+pub mod errors;
+
 mod wake_writer;
 use wake_writer::{LogStorage, WakeWriter};
 

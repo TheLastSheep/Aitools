@@ -56,3 +56,4 @@ Record evidence when a test, benchmark, or manual check completes, not just at f
 - `SPEC-025` — Custom browser window & parent messaging: multi-window label binding undecided; `createBrowserWindow`/`sendToParent` `501`
 - `SPEC-026` — Media processing (`sharp`, `runFFmpeg`): arbitrary process/image-pipeline risk; `501`
 - `SPEC-027` — uBrowser management & automation: SSRF, cookie isolation, download paths, lifecycle, caller binding — not implemented; automation scope throws immediately
+- `SPEC-028` — Opt-in error telemetry: default-off JSONL spool, salted plugin hashes, strict redaction, bounded rate/size/retention, pluggable offline sink & `aitools doctor --export-errors` agent package

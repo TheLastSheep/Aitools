@@ -723,3 +723,39 @@ fn spec_015_r6h_native_id_is_opaque_and_host_answers_replace_the_gaps() {
         .unwrap();
     assert_eq!(opened.as_str(), Some(""));
 }
+
+#[test]
+fn spec_028_r8_sync_errors_record_member_spec_and_hashed_plugin() {
+    let (dir, state, v1_id, _v2_id, _v2_bare_id) = state_with_plugins();
+    let spool = dir.path().join("error-reports");
+    let telemetry = aitools_telemetry::errors::ErrorTelemetry::open(
+        aitools_telemetry::errors::ErrorTelemetryConfig {
+            capture_stack: false,
+            ..aitools_telemetry::errors::ErrorTelemetryConfig::enabled(&spool)
+        },
+    )
+    .unwrap();
+    state
+        .sessions
+        .set_error_telemetry(std::sync::Arc::clone(&telemetry));
+
+    let error = state
+        .sessions
+        .exec_sync_op(&v1_id, "system/screenCapture", json!({}), true)
+        .unwrap_err();
+    assert_eq!(error.status, 501);
+    telemetry.flush().unwrap();
+
+    let export = aitools_telemetry::errors::export_errors_since(&spool, "1h").unwrap();
+    assert_eq!(export.total_events, 1);
+    let group = &export.groups[0];
+    assert_eq!(group.member, "system/screenCapture");
+    assert_eq!(group.spec.as_deref(), Some("SPEC-023-R3"));
+    assert!(group.is_stub);
+    assert_eq!(group.contexts[0].surface, "host-bridge");
+    assert_eq!(group.contexts[0].payload_bytes, 2);
+    let hash = group.plugin_id_hash.as_deref().expect("plugin hash");
+    assert_eq!(hash.len(), 16);
+    assert_ne!(hash, v1_id);
+    assert!(!serde_json::to_string(&export).unwrap().contains(&v1_id));
+}

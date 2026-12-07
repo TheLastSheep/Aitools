@@ -45,6 +45,9 @@ pub enum CliError {
     #[error("telemetry error: {0}")]
     Telemetry(#[from] aitools_telemetry::TelemetryError),
 
+    #[error("error telemetry error: {0}")]
+    ErrorTelemetry(#[from] aitools_telemetry::errors::ErrorTelemetryError),
+
     #[error("relay error: {0}")]
     Relay(#[from] aitools_relay::RelayError),
 
@@ -547,6 +550,27 @@ pub fn analyze_logs_dir(log_dir: PathBuf) -> Result<DoctorCliReport> {
         node_compat_gap_count,
         node_compat_gaps,
     })
+}
+
+/// Exports the opt-in error spool as an agent-consumable JSON package (`SPEC-028-R5`).
+///
+/// # Errors
+///
+/// Returns [`CliError::ErrorTelemetry`] when the window is invalid, the spool cannot be read, or
+/// the output cannot be written.
+pub fn export_error_reports(
+    errors_dir: PathBuf,
+    since: &str,
+    out: Option<&Path>,
+) -> Result<aitools_telemetry::errors::ErrorExport> {
+    match out {
+        Some(path) => Ok(aitools_telemetry::errors::export_errors_to_path(
+            errors_dir, since, path,
+        )?),
+        None => Ok(aitools_telemetry::errors::export_errors_since(
+            errors_dir, since,
+        )?),
+    }
 }
 
 /// Converts an `aitools-diag-*.zip` bundle into a `.ztrace` replay fixture (`SPEC-014-R3` / `SPEC-014-R4`).
@@ -1132,5 +1156,47 @@ mod tests {
         assert_eq!(doctor.node_compat_gaps.len(), 1);
         assert_eq!(doctor.node_compat_gaps[0].plugin_id, "native-sql-plugin");
         assert_eq!(doctor.node_compat_gaps[0].capability, "sqlite3.node");
+    }
+
+    #[test]
+    fn spec_028_r6_doctor_export_errors_emits_agent_package() {
+        let dir = TempDir::new().unwrap();
+        let spool = dir.path().join("error-reports");
+        let telemetry = aitools_telemetry::errors::ErrorTelemetry::open(
+            aitools_telemetry::errors::ErrorTelemetryConfig {
+                capture_stack: false,
+                ..aitools_telemetry::errors::ErrorTelemetryConfig::enabled(&spool)
+            },
+        )
+        .unwrap();
+        telemetry.record(aitools_telemetry::errors::ErrorReport {
+            name: Some("capability_unavailable".to_string()),
+            status: 501,
+            spec: Some("SPEC-023-R3".to_string()),
+            reason: Some("not_implemented".to_string()),
+            member: "system/screenCapture".to_string(),
+            plugin_id: Some("fixture-plugin".to_string()),
+            app_version: "1.0.0".to_string(),
+            surface: "sync-protocol".to_string(),
+            payload_bytes: 2,
+        });
+        telemetry.flush().unwrap();
+
+        let out = dir.path().join("errors.json");
+        let export = export_error_reports(spool.clone(), "24h", Some(&out)).unwrap();
+        assert_eq!(export.total_events, 1);
+        assert_eq!(export.total_groups, 1);
+        assert_eq!(export.groups[0].member, "system/screenCapture");
+        assert_eq!(
+            export.groups[0].spec_reference.document,
+            "docs/specs/SPEC-023-screen-capture-and-color-pick.md"
+        );
+        let written: serde_json::Value = serde_json::from_slice(&fs::read(&out).unwrap()).unwrap();
+        assert_eq!(written["schema"], json!("aitools.error-export.v1"));
+        assert!(!written.to_string().contains("fixture-plugin"));
+
+        // The same entry point works without an output file for agent stdout consumption.
+        let printed = export_error_reports(spool, "24h", None).unwrap();
+        assert_eq!(printed.total_events, 1);
     }
 }

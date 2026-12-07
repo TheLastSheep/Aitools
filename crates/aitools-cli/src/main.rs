@@ -7,8 +7,9 @@ use aitools_cli::offline_migration::{
 };
 use aitools_cli::relay_serve::{relay_serve, RelayServeConfig};
 use aitools_cli::{
-    analyze_logs_dir, audit_plugin, export_logs, import_diag_to_ztrace, init_plugin,
-    migrate_legacy_plugin, pack_plugin, replay_ztrace, serve_mcp_stdio, PluginTemplate,
+    analyze_logs_dir, audit_plugin, export_error_reports, export_logs, import_diag_to_ztrace,
+    init_plugin, migrate_legacy_plugin, pack_plugin, replay_ztrace, serve_mcp_stdio,
+    PluginTemplate,
 };
 use clap::{Parser, Subcommand};
 
@@ -50,6 +51,18 @@ enum Commands {
     Doctor {
         #[arg(long)]
         log_dir: PathBuf,
+        /// Export the opt-in error spool as an agent-consumable JSON package.
+        #[arg(long)]
+        export_errors: bool,
+        /// Error export window, e.g. `30m`, `24h` or `7d`.
+        #[arg(long, default_value = "24h")]
+        since: String,
+        /// Error spool directory; defaults to `<log-dir>/../error-reports`.
+        #[arg(long)]
+        errors_dir: Option<PathBuf>,
+        /// Write the package here; without it the JSON is printed to stdout.
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
 }
 
@@ -337,9 +350,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 relay_serve(bind, ephemeral, &config)?;
             }
         },
-        Commands::Doctor { log_dir } => {
-            let report = analyze_logs_dir(log_dir)?;
-            println!("{}", serde_json::to_string_pretty(&report)?);
+        Commands::Doctor {
+            log_dir,
+            export_errors,
+            since,
+            errors_dir,
+            out,
+        } => {
+            if export_errors {
+                let dir = errors_dir.unwrap_or_else(|| {
+                    log_dir
+                        .parent()
+                        .map(|parent| parent.join("error-reports"))
+                        .unwrap_or_else(|| log_dir.join("error-reports"))
+                });
+                let export = export_error_reports(dir, &since, out.as_deref())?;
+                if out.is_none() {
+                    println!("{}", serde_json::to_string_pretty(&export)?);
+                }
+            } else {
+                let report = analyze_logs_dir(log_dir)?;
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            }
         }
     }
     Ok(())

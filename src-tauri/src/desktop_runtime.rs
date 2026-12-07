@@ -162,6 +162,12 @@ fn run_with_ready(
             })?;
             state.mounts.set_icon_cache_dir(&icon_cache_dir);
             state.attach_app_handle(app.handle().clone());
+            // SPEC-028: default off; only `AITOOLS_ERROR_TELEMETRY=1` opens the local spool.
+            if let Some(errors) =
+                aitools_telemetry::errors::init_from_env(app_data.join("error-reports"))
+            {
+                state.sessions.set_error_telemetry(errors);
+            }
 
             let resource_dir = app.path().resource_dir().ok();
             let builtin_dir = resolve_builtin_plugins_dir(resource_dir.as_deref());
