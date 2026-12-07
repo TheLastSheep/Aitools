@@ -258,6 +258,8 @@ case "text":
     let text = Array(args[3].utf16)
     emit(0, true, text: text)
     emit(0, false, text: text)
+    // Keep the sender alive while WindowServer dispatches the Unicode events.
+    Thread.sleep(forTimeInterval: 0.2)
 default:
     exit(2)
 }
