@@ -1,7 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildAggregateNavigationGrid, getSectionSelectedIndex, stepGridSelection } from "../src/lib/launcherUi.ts";
-import { createMainPushQueue, mainPushLaunchHit, mainPushRows, type MainPushGroup } from "../src/lib/mainPush.ts";
+import {
+  createMainPushQueue,
+  mainPushLaunchHit,
+  mainPushRows,
+  resolveActiveSearchOptionId,
+  type MainPushGroup,
+} from "../src/lib/mainPush.ts";
 
 const group = (code: string, n: number): MainPushGroup => ({
   plugin_id: "p",
@@ -86,4 +92,107 @@ test("spec_015_r8_group_header_enters_the_feature_without_select", () => {
     mainPushRows: mainPushRows([g]),
   });
   assert.equal(grid.length, 2, "the header is not a keyboard row");
+});
+
+test("spec_017_r3g_resolve_active_search_option_id_tracks_main_push_hits_and_home", () => {
+  assert.equal(
+    resolveActiveSearchOptionId({
+      hasSearchContent: true,
+      searchViewMode: "aggregate",
+      selectedRow: 2,
+      selectedCol: 0,
+      activeSearchFlatIndex: -1,
+      activeRowType: "mainPush",
+      gridLength: 3,
+    }),
+    "main-push-option-2",
+  );
+  assert.equal(
+    resolveActiveSearchOptionId({
+      hasSearchContent: true,
+      searchViewMode: "aggregate",
+      selectedRow: 0,
+      selectedCol: 1,
+      activeSearchFlatIndex: 1,
+      activeRowType: "bestSearch",
+      gridLength: 3,
+    }),
+    "hit-option-1",
+  );
+  assert.equal(
+    resolveActiveSearchOptionId({
+      hasSearchContent: true,
+      searchViewMode: "list",
+      selectedRow: 1,
+      selectedCol: 0,
+      activeSearchFlatIndex: 1,
+      activeRowType: "listItem",
+      gridLength: 3,
+    }),
+    "hit-option-1",
+  );
+  assert.equal(
+    resolveActiveSearchOptionId({
+      hasSearchContent: false,
+      searchViewMode: "aggregate",
+      selectedRow: 1,
+      selectedCol: 4,
+      activeSearchFlatIndex: -1,
+      activeRowType: "recent",
+      gridLength: 2,
+    }),
+    "home-option-1-4",
+  );
+  assert.equal(
+    resolveActiveSearchOptionId({
+      hasSearchContent: true,
+      searchViewMode: "aggregate",
+      selectedRow: 0,
+      selectedCol: 0,
+      activeSearchFlatIndex: -1,
+      activeRowType: "bestSearch",
+      gridLength: 1,
+    }),
+    undefined,
+  );
+  assert.equal(
+    resolveActiveSearchOptionId({
+      hasSearchContent: false,
+      searchViewMode: "aggregate",
+      selectedRow: 2,
+      selectedCol: 0,
+      activeSearchFlatIndex: -1,
+      activeRowType: null,
+      gridLength: 2,
+    }),
+    undefined,
+  );
+  assert.equal(
+    resolveActiveSearchOptionId({
+      hasSearchContent: false,
+      searchViewMode: "aggregate",
+      selectedRow: 0,
+      selectedCol: 0,
+      activeSearchFlatIndex: -1,
+      activeRowType: null,
+      gridLength: 0,
+    }),
+    undefined,
+  );
+});
+
+test("mainPush selection lifetime suppresses stale failures and preserves current errors", async () => {
+  const { createMainPushSelection } = await import("../src/lib/mainPushSelection.ts");
+  const controller = createMainPushSelection();
+  const pending = Promise.withResolvers<boolean>();
+  const errors: string[] = [];
+  let entered = 0;
+  const first = controller.run({ select: () => pending.promise, enter: async () => { entered++; }, onError: (error) => errors.push(String(error)) });
+  controller.invalidate();
+  pending.reject(new Error("stale"));
+  await first;
+  assert.deepEqual(errors, []);
+  await controller.run({ select: async () => { throw new Error("current"); }, enter: async () => { entered++; }, onError: (error) => errors.push(String(error)) });
+  assert.equal(entered, 0);
+  assert.match(errors[0], /current/);
 });

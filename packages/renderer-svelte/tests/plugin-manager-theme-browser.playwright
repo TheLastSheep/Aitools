@@ -1,0 +1,66 @@
+// Run on a Vite launcher page with playwright-cli run-code --filename; mocked IPC only.
+async page => {
+ const samples=[]; page.setDefaultTimeout(5000);
+ await page.setViewportSize({width:800,height:1000});
+ await page.goto(page.url());
+ await page.addStyleTag({content:'*,*::before,*::after{transition:none!important;animation:none!important}html{background:var(--test-backdrop)!important}'});
+ await page.evaluate(() => {
+  const plugins=[{id:'fixture',name:'Fixture',version:'1',source:'/fixture',tier:'legacy',permissions:[],feature_count:1,builtin:false,enabled:true,available:true},{id:'builtin',name:'Builtin',version:'1',source:'builtin',tier:'native',permissions:[],feature_count:1,builtin:true,enabled:true,available:true},{id:'missing',name:'Missing',version:'1',source:'/missing',tier:'legacy',permissions:[],feature_count:1,builtin:false,enabled:false,available:false}];
+  window.testCatalogFail=false;window.testEnabled=true;
+  window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{
+   if(cmd.endsWith('indexed_plugin_catalog')) {if(window.testCatalogFail)throw new Error('目录暂不可用');return plugins.map(p=>p.id==='fixture'?{...p,enabled:window.testEnabled}:p)}
+   if(cmd.endsWith('set_indexed_plugin_enabled')) {await new Promise(r=>window.releaseToggle=r);window.testEnabled=args.enabled;return {warning:'后台退出失败，请手动检查'}}
+   if(cmd.endsWith('sync_ztools_dir')){if(window.testScanFail)throw new Error('同步目录失败');return {dir:'/fixture',indexed_plugins:3,indexed_features:3,errors:['目录扫描失败']};}
+   return null;
+  }};
+ });
+ async function inspect(selector,label){return await page.locator(selector).first().evaluate((el,label)=>{
+   const ctx=document.createElement('canvas').getContext('2d',{willReadFrequently:true});
+   function rgba(x){ctx.clearRect(0,0,1,1);ctx.fillStyle=x;ctx.fillRect(0,0,1,1);return Array.from(ctx.getImageData(0,0,1,1).data)}
+   let layers=[],n=el,opacity=1;while(n){const s=getComputedStyle(n);layers.push(rgba(s.backgroundColor));opacity*=Number(s.opacity);if(n===document.documentElement)break;n=n.parentElement}
+   let bg=[255,255,255];for(const layer of layers.reverse()){let a=layer[3]/255;bg=layer.slice(0,3).map((v,i)=>v*a+bg[i]*(1-a))}
+   let fg=rgba(getComputedStyle(el).color).slice(0,3);fg=fg.map((v,i)=>v*opacity+bg[i]*(1-opacity));
+   const lum=a=>{let [r,g,b]=a.map(v=>{let s=v/255;return s<=.04045?s/12.92:((s+.055)/1.055)**2.4});return .2126*r+.7152*g+.0722*b};let [a,b]=[lum(fg),lum(bg)].sort((a,b)=>b-a);
+   return {label,text:el.innerText,role:el.getAttribute('role'),disabled:el.disabled||false,ratio:(a+.05)/(b+.05),fg,bg};
+ },label)}
+ for(const [pref,system] of [['system','light'],['system','dark'],['light','dark'],['dark','light']]){
+  await page.emulateMedia({colorScheme:system});await page.getByRole('button',{name:'打开设置'}).click();
+  await page.locator(`input[name="settings-theme"][value="${pref}"]`).check({force:true});
+  await page.waitForFunction(v=>document.documentElement.dataset.atoolsTheme===v,pref==='system'?system:pref);
+  await page.evaluate(()=>{window.testScanFail=true});
+  await page.getByRole('button',{name:'重新同步'}).click();
+  await page.locator('.settings-note.error').waitFor();
+  for(const gray of [0,128,255]){await page.evaluate(v=>document.documentElement.style.setProperty('--test-backdrop',`rgb(${v},${v},${v})`),gray);samples.push(await inspect('.settings-note.error',`${pref}/${system}/${gray}/sync-error`));}
+  await page.evaluate(()=>{window.testScanFail=false});
+  await page.locator('#settings-plugin-manager-open').click();
+  await page.locator('[aria-label="禁用 Fixture"]').waitFor();
+  for(const gray of [0,128,255]){
+   await page.evaluate(v=>document.documentElement.style.setProperty('--test-backdrop',`rgb(${v},${v},${v})`),gray);
+   for(const [sel,txt] of [['[aria-label="禁用 Fixture"]','enabled'],['[aria-label="Builtin为内置插件，不可禁用"]','builtin'],['[aria-label="Missing来源不可用，无法启用"]','missing'],['.plugin-list li:last-child p','missing-note']])samples.push(await inspect(sel,`${pref}/${system}/${gray}/${txt}`));
+  }
+  await page.getByRole('button',{name:'重新扫描'}).click();
+  await page.locator('.plugin-manager .errors li').waitFor();
+  for(const gray of [0,128,255]){await page.evaluate(v=>document.documentElement.style.setProperty('--test-backdrop',`rgb(${v},${v},${v})`),gray);samples.push(await inspect('.plugin-manager .errors li',`${pref}/${system}/${gray}/scan-error-detail`));}
+  await page.evaluate(()=>{window.releaseToggle=undefined});
+  await page.locator('[aria-label="禁用 Fixture"]').click();
+  await page.waitForFunction(()=>typeof window.releaseToggle==='function');
+  samples.push(await inspect('.plugin-manager header button:last-child',`${pref}/${system}/busy`));
+  await page.evaluate(()=>{window.testCatalogFail=true;window.releaseToggle()});
+  await page.locator('[aria-label="Fixture状态待确认"]').waitFor();
+  for(const gray of [0,128,255]){await page.evaluate(v=>document.documentElement.style.setProperty('--test-backdrop',`rgb(${v},${v},${v})`),gray);
+   for(const [sel,txt] of [['[aria-label="Fixture状态待确认"]','pending'],['.plugin-manager [role=alert]','error'],['.plugin-manager [role=status]','warning']])samples.push(await inspect(sel,`${pref}/${system}/${gray}/${txt}`));}
+  await page.evaluate(()=>{window.testCatalogFail=false;window.testEnabled=true});
+  await page.locator('#plugin-manager-refresh').click();await page.locator('[aria-label="禁用 Fixture"]').waitFor();
+  await page.locator('.plugin-manager header button:first-child').click();
+  await page.locator('.settings-close').click();
+ }
+ for(const item of samples){
+  const state=item.label.split('/').at(-1);
+  if(['builtin','missing','busy','pending'].includes(state) && !item.disabled) throw new Error(`${item.label}: expected disabled control`);
+  if(['error','sync-error'].includes(state) && item.role!=='alert') throw new Error(`${item.label}: expected alert`);
+  if(state==='warning' && item.role!=='status') throw new Error(`${item.label}: expected status`);
+ }
+ const failures=samples.filter(x=>!x.disabled && x.ratio<4.5);
+ if(failures.length) throw new Error(`Active text below 4.5:1: ${JSON.stringify(failures)}`);
+ return {count:samples.length, minimumActive:samples.filter(x=>!x.disabled).reduce((a,b)=>a.ratio<b.ratio?a:b), inactiveContrast:"not measured: group opacity requires compositing the whole control"};
+}

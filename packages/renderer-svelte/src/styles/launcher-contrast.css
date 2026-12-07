@@ -1,0 +1,16 @@
+/* The shell is translucent: these existing palette colors stay legible even
+   against the darkest light-theme and lightest dark-theme backdrops. */
+:root .shell :is(.placeholder-text, .tab-target-hint, .expand-btn-text, .meta) {
+  color: var(--text-secondary);
+}
+
+:root .shell :is(.item-title, .app-name, .push-title, .item-subtitle) mark.highlight {
+  color: var(--highlight-selected);
+}
+
+/* Retain the existing stronger hover cue for expandable section headings. */
+@media (hover: hover) {
+  :root .shell .section-header.clickable:hover .expand-btn-text {
+    color: var(--text-primary);
+  }
+}

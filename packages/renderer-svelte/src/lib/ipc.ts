@@ -1,3 +1,5 @@
+import { loadTauriCore } from "./ipcCore";
+
 export type LauncherMode = "search" | "list" | "agent";
 export type ThemePreference = "system" | "light" | "dark";
 export type ResolvedTheme = "light" | "dark";
@@ -25,16 +27,25 @@ export interface QuickAgentAction {
   signature: string;
 }
 
+/** Identifies one declared text rule in the host's current search index. */
+export interface FixedTextRuleRef {
+  index_revision: number;
+  feature_index: number;
+  command_index: number;
+}
+
 export interface LauncherHit {
   feature_code: string;
   plugin_id: string;
   label: string;
+  label_pinyin?: { full: string; initials: string };
   plugin_name: string;
   description: string;
   icon?: string | null;
   kind?: HitKind | string;
   score: number;
   match_type: string;
+  text_rule?: FixedTextRuleRef;
   confidence: number;
   explain: string;
   icon_is_dark?: boolean | null;
@@ -64,8 +75,22 @@ export type LauncherStateMutation =
   | { op: "unpin_recommendation"; plugin_id: string; feature_code: string }
   | { op: "move_recommendation_to_front"; plugin_id: string; feature_code: string };
 
+/** Indices into one host search response, computed after authoritative ranking. */
+export interface LauncherSearchView {
+  query: string;
+  best_search_results: number[];
+  best_matches: number[];
+  recommendations: number[];
+  list: number[];
+}
+
+export interface LauncherSearchBatch {
+  matches: LauncherHit[];
+  view?: LauncherSearchView | null;
+}
+
 export type LauncherDecision =
-  | { deterministic_results: { matches: LauncherHit[]; top_confidence: number } }
+  | { deterministic_results: LauncherSearchBatch & { top_confidence: number } }
   | { promote_to_agent: { reason: string; query: string } };
 
 export interface ListItem {
@@ -201,6 +226,8 @@ export interface LaunchItemParams {
   query: string;
   filePaths?: string[];
   imageDataUrl?: string;
+  textSelected?: boolean;
+  textRule?: FixedTextRuleRef;
   kind?: string;
   traceId?: string;
   /** Matched `mainPush` cmd type (SPEC-015-R8); the host infers it otherwise. */
@@ -248,7 +275,7 @@ export async function invokeSafe<T>(
   if (!isTauriRuntime()) {
     return null;
   }
-  const { invoke } = await import("@tauri-apps/api/core");
+  const { invoke } = await loadTauriCore();
   return invoke<T>(cmd, args);
 }
 
@@ -279,7 +306,7 @@ export async function setMainWindowHeight(heightPx: number): Promise<void> {
   try {
     const [{ getCurrentWindow, LogicalSize }, { invoke }] = await Promise.all([
       import("@tauri-apps/api/window"),
-      import("@tauri-apps/api/core"),
+      loadTauriCore(),
     ]);
     const win = getCurrentWindow();
     if (win.label === "dsh") {
@@ -679,7 +706,7 @@ function previewFilterHits(query: string): LauncherHit[] {
 }
 
 /**
- * Searches text or, when given OS paths, the host's file commands.
+ * Searches ordinary input or a supplied media selection on the host.
  * @example await searchFeatures("", false, false, ["/tmp/sample.pdf"]);
  */
 export async function searchFeatures(
@@ -688,6 +715,7 @@ export async function searchFeatures(
   submitted: boolean,
   filePaths?: string[],
   imageSelected?: boolean,
+  textSelection?: { traceId: string },
 ): Promise<LauncherDecision> {
   const res = await invokeSafe<LauncherDecision>("plugin:aitools|search_features", {
     query,
@@ -695,16 +723,21 @@ export async function searchFeatures(
     submitted,
     filePaths,
     imageSelected,
+    textSelected: textSelection ? true : undefined,
+    traceId: textSelection?.traceId,
   });
   if (res) return res;
   if (imageSelected) return { deterministic_results: { matches: [], top_confidence: 0 } };
 
-  if (tabPressed || (submitted && query.trim().startsWith("@"))) {
+  if (!textSelection && (tabPressed || (submitted && query.trim().startsWith("@")))) {
     return { promote_to_agent: { reason: tabPressed ? "tab_pressed" : "at_mention_prefix", query } };
   }
-  const matches = previewFilterHits(query);
+  const previewMatches = previewFilterHits(query);
+  const matches = textSelection
+    ? previewMatches.filter((hit) => hit.match_type === "regex" || hit.match_type === "over")
+    : previewMatches;
   const topConfidence = matches[0]?.confidence ?? 0;
-  if (submitted && matches.length === 0 && query.trim().length > 0) {
+  if (!textSelection && submitted && matches.length === 0 && query.trim().length > 0) {
     return { promote_to_agent: { reason: "low_deterministic_confidence", query } };
   }
   return {
@@ -713,6 +746,12 @@ export async function searchFeatures(
       top_confidence: topConfidence,
     },
   };
+}
+
+/** Returns the commands that accept the exact text in a launcher chip. */
+export async function searchPastedText(text: string, traceId: string): Promise<LauncherHit[]> {
+  const decision = await searchFeatures(text, false, false, undefined, undefined, { traceId });
+  return "deterministic_results" in decision ? decision.deterministic_results.matches : [];
 }
 
 export async function fetchZeroQuerySuggestions(): Promise<QuickAgentAction[]> {
@@ -883,6 +922,8 @@ export async function launchItem(
       query: params.query,
       filePaths: params.filePaths,
       imageDataUrl: params.imageDataUrl,
+      textSelected: params.textSelected,
+      textRule: params.textRule,
       kind: params.kind,
       traceId: params.traceId,
       cmdType: params.cmdType,
@@ -935,7 +976,7 @@ export async function searchListMode(
   onListPush?: (ev: ListPushEvent) => void,
 ): Promise<ListSearchResponse> {
   if (isTauriRuntime()) {
-    const { Channel, invoke } = await import("@tauri-apps/api/core");
+    const { Channel, invoke } = await loadTauriCore();
     const onListEvent = new Channel<ListPushEvent>();
     onListEvent.onmessage = (ev) => {
       onListPush?.(ev);
@@ -980,9 +1021,10 @@ export async function selectListItem(params: SelectListItemParams): Promise<Sele
   };
 }
 
-export async function syncZtoolsDir(dirPath?: string): Promise<SyncZtoolsResult> {
+export async function syncZtoolsDir(dirPath?: string, traceId?: string): Promise<SyncZtoolsResult> {
   const res = await invokeSafe<SyncZtoolsResult>("plugin:aitools|sync_ztools_dir", {
     dirPath: dirPath?.trim() ? dirPath.trim() : null,
+    traceId,
   });
   if (res) return res;
   return {

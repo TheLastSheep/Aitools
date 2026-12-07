@@ -96,6 +96,34 @@ export function mainPushRows(groups: MainPushGroup[]): MainPushRow[] {
   );
 }
 
+/** Resolves the active DOM option ID for `aria-activedescendant` and scroll-into-view. */
+export function resolveActiveSearchOptionId(options: {
+  hasSearchContent: boolean;
+  searchViewMode: "aggregate" | "list";
+  selectedRow: number;
+  selectedCol: number;
+  activeSearchFlatIndex: number;
+  activeRowType?: string | null;
+  gridLength: number;
+}): string | undefined {
+  if (
+    options.gridLength <= 0 ||
+    options.selectedRow < 0 ||
+    options.selectedRow >= options.gridLength
+  ) {
+    return undefined;
+  }
+  if (options.hasSearchContent) {
+    if (options.searchViewMode !== "list" && options.activeRowType === "mainPush") {
+      return `main-push-option-${options.selectedRow}`;
+    }
+    return options.activeSearchFlatIndex >= 0
+      ? `hit-option-${options.activeSearchFlatIndex}`
+      : undefined;
+  }
+  return `home-option-${options.selectedRow}-${options.selectedCol}`;
+}
+
 export interface MainPushQueue {
   /** Schedules a query for `text`; an empty text clears the groups at once. */
   schedule(text: string, traceId: string): void;

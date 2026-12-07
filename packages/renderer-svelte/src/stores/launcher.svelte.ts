@@ -1,3 +1,4 @@
+import { acceptMainPushEntryReply, createMainPushListChannel, createMainPushSelection } from "../lib/mainPushSelection";
 import {
   createMainPushQueue,
   mainPushLaunchHit,
@@ -18,6 +19,7 @@ import {
   resolveHitlStep,
   revealInFinder,
   searchFeatures,
+  searchPastedText,
   searchListMode,
   selectListItem,
   setFaultInjection,
@@ -30,6 +32,8 @@ import {
   type FaultInjectionConfig,
   type HomeSectionsResponse,
   type LauncherHit,
+  type LauncherSearchBatch,
+  type LauncherSearchView,
   type LauncherMode,
   type LauncherStateMutation,
   type ListItem,
@@ -51,6 +55,7 @@ import {
 
 import { createLatestRequest } from "../lib/latestRequest";
 import { encodeLauncherImage, isLauncherImageWithinBudget } from "../lib/launcherImage";
+import { filterAttachmentHits, materializeSearchView } from "../lib/launcherSearchResults";
 import { fileNameForChip } from "../lib/nativeFileDrop";
 import { dismissListSession } from "../lib/listSessionExit";
 
@@ -89,15 +94,6 @@ export function isTier2Risk(riskTier: string | undefined): boolean {
   return normalized.includes("tier2") || normalized.includes("destructive");
 }
 
-function filterHitsBySubstring(source: LauncherHit[], filterText: string): LauncherHit[] {
-  const q = filterText.trim().toLowerCase();
-  if (!q) return source;
-  return source.filter((hit) => {
-    const fields = [hit.label, hit.plugin_name, hit.description, hit.feature_code, hit.explain];
-    return fields.some((f) => (f || "").toLowerCase().includes(q));
-  });
-}
-
 export function createLauncherStore() {
   let dshStandalone = $state(isDshRoute());
   let mode = $state<LauncherMode>("search");
@@ -111,7 +107,9 @@ export function createLauncherStore() {
   let pastedImage = $state<File | null>(null);
   let nativeFilePaths: string[] | undefined;
   const latestSearch = createLatestRequest();
+  const latestHome = createLatestRequest();
   const latestImageLaunch = createLatestRequest();
+  const mainPushSelection = createMainPushSelection();
 
   // SPEC-015-R8: upstream mainPush groups for the current main-search text.
   let mainPushGroups = $state<MainPushGroup[]>([]);
@@ -122,8 +120,14 @@ export function createLauncherStore() {
   });
 
   function changeMode(next: LauncherMode): void {
-    if (mode !== next) latestImageLaunch.invalidate();
-    if (next !== "search") mainPushQueue.cancel();
+    if (mode !== next) {
+      latestImageLaunch.invalidate();
+      mainPushSelection.invalidate();
+    }
+    if (next !== "search") {
+      mainPushQueue.cancel();
+      settingsOpen = false;
+    }
     mode = next;
   }
 
@@ -154,8 +158,13 @@ export function createLauncherStore() {
   let selectedRow = $state(0);
   let selectedCol = $state(0);
   let hits = $state<LauncherHit[]>([]);
+  let hostSearchView = $state<LauncherSearchView | null>(null);
+  const searchView = $derived(mode === "search" && !pastedText && !pastedFiles && !pastedImage
+    ? materializeSearchView(hits, hostSearchView, query) : null);
   let searchLoading = $state(false);
   let searchError = $state<string | null>(null);
+  /** Round-trip milliseconds of the last accepted host search; measurement only, no UI. */
+  let lastSearchMs = $state<number | null>(null);
 
   // List-mode state (headless ZTools plugins, hosted in single top search bar)
   let listSession = $state<ListSession | null>(null);
@@ -163,6 +172,8 @@ export function createLauncherStore() {
   let listSelectedIndex = $state(0);
   let listLoading = $state(false);
   let listError = $state<string | null>(null);
+  /** Round-trip milliseconds of the last accepted list search; measurement only, no UI. */
+  let lastListSearchMs = $state<number | null>(null);
 
   // Inline feedback banner (Wasm / headless result / errors)
   let statusBanner = $state<{ kind: "info" | "success" | "error"; text: string } | null>(null);
@@ -181,8 +192,9 @@ export function createLauncherStore() {
     arguments: unknown;
   } | null>(null);
 
-  // DSH & Fault Injection state
+  // DSH, Settings & Fault Injection state
   let dshOpen = $state(false);
+  let settingsOpen = $state(false);
   let dshLogs = $state<LogRecord[]>([]);
   let faults = $state<FaultInjectionConfig>({
     injectLmdbRevConflict: false,
@@ -193,6 +205,7 @@ export function createLauncherStore() {
   let faultPending = $state(false);
   let faultError = $state<string | null>(null);
   let syncPending = $state(false);
+  let syncError = $state<string | null>(null);
   let lastSyncResult = $state<SyncZtoolsResult | null>(null);
 
   // Theme state
@@ -207,6 +220,8 @@ export function createLauncherStore() {
   applyThemeAttribute(initialThemePref === "system" ? initialOsTheme : initialThemePref);
 
   function setDraftQuery(next: string) {
+    if (query !== next) mainPushSelection.invalidate();
+    if (settingsOpen && next) settingsOpen = false;
     query = next;
   }
 
@@ -259,8 +274,9 @@ export function createLauncherStore() {
   }
 
   async function refreshHomeItems(limit = 36) {
+    const isCurrent = latestHome.begin();
     const res = await launcherHomeSections(limit);
-    applyHomeSectionsResponse(res);
+    if (isCurrent()) applyHomeSectionsResponse(res);
   }
 
   function resetSelection() {
@@ -323,26 +339,32 @@ export function createLauncherStore() {
     return pinnedItems.some((p) => hitIdentityKey(p) === k);
   }
 
-  async function runSearchForText(text: string, filePaths?: string[], imageSelected?: boolean): Promise<LauncherHit[]> {
+  async function runSearchForText(text: string, filePaths?: string[], imageSelected?: boolean): Promise<LauncherSearchBatch> {
     const decision = await searchFeatures(text, false, false, filePaths, imageSelected);
-    return "deterministic_results" in decision ? decision.deterministic_results.matches : [];
+    return "deterministic_results" in decision ? decision.deterministic_results : { matches: [] };
   }
 
   function invalidateSearch(): void {
     latestSearch.invalidate();
+    hostSearchView = null;
     searchLoading = false;
   }
 
-  async function updateSearch(work: () => Promise<LauncherHit[]>, forChip: boolean): Promise<void> {
+  async function updateSearch(work: () => Promise<LauncherHit[] | LauncherSearchBatch>, forChip: boolean): Promise<void> {
     const isCurrent = latestSearch.begin();
+    hostSearchView = null;
     hits = [];
     searchLoading = true;
     searchError = null;
+    const startedAt = performance.now();
     try {
-      const matches = await work();
+      const response = await work();
       if (!isCurrent()) return;
-      if (forChip) pastedBaseHits = matches;
-      hits = forChip ? filterHitsBySubstring(matches, query) : matches;
+      lastSearchMs = performance.now() - startedAt;
+      const batch = Array.isArray(response) ? { matches: response } : response;
+      if (forChip) pastedBaseHits = batch.matches;
+      hits = forChip ? filterAttachmentHits(batch.matches, query) : batch.matches;
+      hostSearchView = forChip ? null : batch.view ?? null;
     } catch (err) {
       if (isCurrent()) searchError = err instanceof Error ? err.message : String(err);
     } finally {
@@ -351,6 +373,8 @@ export function createLauncherStore() {
   }
 
   async function onQueryChange(next: string): Promise<void> {
+    mainPushSelection.invalidate();
+    if (settingsOpen) settingsOpen = false;
     query = next;
     searchError = null;
     statusBanner = null;
@@ -370,7 +394,7 @@ export function createLauncherStore() {
     if (mode !== "search") return;
     refreshMainPush();
     if (pastedText || pastedFiles || pastedImage) {
-      hits = filterHitsBySubstring(pastedBaseHits, next);
+      hits = filterAttachmentHits(pastedBaseHits, next);
     } else if (next.trim()) {
       await updateSearch(() => runSearchForText(next), false);
     } else {
@@ -379,7 +403,27 @@ export function createLauncherStore() {
     }
   }
 
+  /** Refresh search after indexed plugin state changes without closing settings. */
+  async function refreshIndexedSearch(): Promise<void> {
+    if (mode !== "search") return;
+    mainPushSelection.invalidate();
+    refreshMainPush();
+    void refreshHomeItems(36);
+    if (pastedText) {
+      const text = pastedText;
+      await updateSearch(() => searchPastedText(text, traceId), true);
+    }
+    else if (pastedFiles) {
+      const files = pastedFiles;
+      const paths = nativeFilePaths;
+      await updateSearch(() => paths ? runSearchForText("", paths) : runSearchForText(files.length === 1 ? files[0].name : "files"), true);
+    } else if (pastedImage) await updateSearch(() => runSearchForText("", undefined, true), true);
+    else if (query.trim()) await updateSearch(() => runSearchForText(query), false);
+    else { invalidateSearch(); hits = []; }
+  }
+
   function resetForNewChip(): void {
+    settingsOpen = false;
     query = "";
     pastedBaseHits = [];
     statusBanner = null;
@@ -389,17 +433,19 @@ export function createLauncherStore() {
 
   async function setPastedText(text: string): Promise<void> {
     if (!text.trim()) return;
+    mainPushSelection.invalidate();
     pastedFiles = null;
     nativeFilePaths = undefined;
     pastedImage = null;
     pastedText = text;
     resetForNewChip();
     refreshMainPush();
-    await updateSearch(() => runSearchForText(text), true);
+    await updateSearch(() => searchPastedText(text, traceId), true);
   }
 
   async function setPastedFiles(files: PastedFileItem[], paths?: string[]): Promise<void> {
     if (files.length === 0) return;
+    mainPushSelection.invalidate();
     mainPushQueue.cancel();
     pastedText = null;
     pastedImage = null;
@@ -417,6 +463,8 @@ export function createLauncherStore() {
   }
 
   async function setPastedImage(image: File): Promise<void> {
+    mainPushSelection.invalidate();
+    settingsOpen = false;
     mainPushQueue.cancel();
     if (!isLauncherImageWithinBudget(image)) {
       searchError = "请选择不超过 8 MiB 的 PNG 或 JPEG 图片";
@@ -501,8 +549,10 @@ export function createLauncherStore() {
   }
 
   async function mutateState(mutation: LauncherStateMutation) {
+    const isCurrent = latestHome.begin();
     const res = await mutateLauncherState(mutation);
-    applyHomeSectionsResponse(res);
+    if (isCurrent()) applyHomeSectionsResponse(res);
+    else void refreshHomeItems(36);
 
     if (
       mutation.op === "pin_recommendation" ||
@@ -587,12 +637,14 @@ export function createLauncherStore() {
     statusBanner = null;
     searchError = null;
     const text = pastedText || query;
-    try {
-      if (!(await selectMainPush(group, item, text, traceId))) return;
-      await launchHit(mainPushLaunchHit(group), group.cmd_type);
-    } catch (err) {
-      searchError = err instanceof Error ? err.message : String(err);
-    }
+    const selectionTrace = traceId;
+    const cmdType = group.cmd_type;
+    const hit = mainPushLaunchHit(group);
+    await mainPushSelection.run({
+      select: () => selectMainPush(group, item, text, selectionTrace),
+      enter: (isCurrent) => launchHit(hit, cmdType, { query: text, traceId: selectionTrace, isCurrent }),
+      onError: (err) => { searchError = err instanceof Error ? err.message : String(err); },
+    });
   }
 
   /** Group header click: enters the feature with the query, no select callback (SPEC-015-R8). */
@@ -600,17 +652,20 @@ export function createLauncherStore() {
     await launchHit(mainPushLaunchHit(group), group.cmd_type);
   }
 
-  async function launchHit(hit: LauncherHit, cmdType?: MainPushGroup["cmd_type"]) {
+  async function launchHit(hit: LauncherHit, cmdType?: MainPushGroup["cmd_type"], snapshot?: { query: string; traceId: string; isCurrent: () => boolean }) {
+    if (!snapshot) mainPushSelection.invalidate();
     statusBanner = null;
     searchError = null;
     try {
-      const effectiveQuery = pastedText ? (query ? `${pastedText} ${query}` : pastedText) : query;
+      const effectiveQuery = snapshot?.query ?? pastedText ?? query;
+      const textSelected = !snapshot && cmdType === undefined && pastedText !== null ? true : undefined;
       const image = pastedImage;
       const currentLaunch = latestImageLaunch.begin();
       const imageDataUrl = image
         ? await encodeLauncherImage(image, () => currentLaunch() && mode === "search" && pastedImage === image)
         : undefined;
       if (image && !imageDataUrl) return;
+      const listChannel = snapshot ? createMainPushListChannel(applyListPush) : null;
       const result = await launchItem(
         {
           featureCode: hit.feature_code,
@@ -618,17 +673,21 @@ export function createLauncherStore() {
           query: effectiveQuery,
           filePaths: nativeFilePaths,
           imageDataUrl,
+          textSelected,
+          textRule: textSelected ? hit.text_rule : undefined,
           kind: hit.kind,
-          traceId,
+          traceId: snapshot?.traceId ?? traceId,
           cmdType,
         },
-        applyListPush,
+        listChannel ? listChannel.onPush : applyListPush,
       );
 
+      if (snapshot && !acceptMainPushEntryReply(result, snapshot.isCurrent, (session) => dismissListSession(session, snapshot.traceId))) return;
       void refreshHomeItems(36);
 
       switch (result.kind) {
         case "list_mode":
+          listChannel?.accept(result);
           invalidateSearch();
           changeMode("list");
           listSession = {
@@ -689,6 +748,7 @@ export function createLauncherStore() {
           break;
       }
     } catch (err) {
+      if (snapshot && !snapshot.isCurrent()) return;
       statusBanner = {
         kind: "error",
         text: err instanceof Error ? err.message : String(err),
@@ -703,6 +763,7 @@ export function createLauncherStore() {
     const session = listSession;
     listLoading = true;
     listError = null;
+    const startedAt = performance.now();
     try {
       const res = await searchListMode({
         sessionId: session.session_id,
@@ -712,6 +773,7 @@ export function createLauncherStore() {
         traceId,
       }, (ev) => { if (isCurrent()) applyListPush(ev); });
       if (isCurrent() && listSession?.session_id === res.session_id) {
+        lastListSearchMs = performance.now() - startedAt;
         listSession = { ...listSession, items: res.items };
         listSelectedIndex = 0;
       }
@@ -769,6 +831,7 @@ export function createLauncherStore() {
         if (!isCurrent()) return;
         if ("deterministic_results" in decision && decision.deterministic_results.matches.length > 0) {
           hits = decision.deterministic_results.matches;
+          hostSearchView = decision.deterministic_results.view ?? null;
           resetSelection();
           await launchHit(hits[0]);
           return;
@@ -788,8 +851,13 @@ export function createLauncherStore() {
   }
 
   async function handleEscape(): Promise<void> {
+    mainPushSelection.invalidate();
     if (dshOpen) {
       await toggleDsh();
+      return;
+    }
+    if (settingsOpen) {
+      settingsOpen = false;
       return;
     }
     if (mode === "list") {
@@ -919,6 +987,7 @@ export function createLauncherStore() {
   }
 
   function removeChip(index: number) {
+    mainPushSelection.invalidate();
     chips = chips.filter((_, idx) => idx !== index);
   }
 
@@ -926,9 +995,28 @@ export function createLauncherStore() {
     dshLogs = await fetchDshLogs(120);
   }
 
+  function openSettings() {
+    settingsOpen = true;
+    dshOpen = false;
+    statusBanner = null;
+  }
+
+  function closeSettings() {
+    settingsOpen = false;
+  }
+
+  function toggleSettings() {
+    if (settingsOpen) {
+      closeSettings();
+    } else {
+      openSettings();
+    }
+  }
+
   async function toggleDsh() {
     dshOpen = !dshOpen;
     if (dshOpen) {
+      settingsOpen = false;
       await refreshDshLogs();
     }
   }
@@ -950,15 +1038,18 @@ export function createLauncherStore() {
 
   async function syncZtoolsPlugins(dirPath?: string) {
     syncPending = true;
+    syncError = null;
     faultError = null;
     try {
-      lastSyncResult = await syncZtoolsDir(dirPath);
-      await refreshHomeItems(36);
+      lastSyncResult = await syncZtoolsDir(dirPath, traceId);
+      await refreshIndexedSearch();
       if (dshOpen || dshStandalone) {
         await refreshDshLogs();
       }
     } catch (err) {
-      faultError = err instanceof Error ? err.message : String(err);
+      const msg = err instanceof Error ? err.message : String(err);
+      syncError = msg;
+      faultError = msg;
     } finally {
       syncPending = false;
     }
@@ -1020,13 +1111,14 @@ export function createLauncherStore() {
         return;
       }
       if (wakeReceived) return;
+      const homeIsCurrent = latestHome.begin();
       const [initialSuggestions, sections] = await Promise.all([
         fetchZeroQuerySuggestions(),
         launcherHomeSections(36),
       ]);
       if (wakeReceived) return;
       suggestions = initialSuggestions;
-      applyHomeSectionsResponse(sections);
+      if (homeIsCurrent()) applyHomeSectionsResponse(sections);
     }
 
     if (!isTauriRuntime()) {
@@ -1047,11 +1139,13 @@ export function createLauncherStore() {
         suggestions: QuickAgentAction[];
       }>();
       channel.onmessage = (payload) => {
+        mainPushSelection.invalidate();
         wakeReceived = true;
         traceId = payload.traceId;
         chips = payload.chips ?? [];
         suggestions = payload.suggestions ?? [];
         hasWoken = true;
+        settingsOpen = false;
         resetSelection();
         resetCollapseState();
         statusBanner = null;
@@ -1119,7 +1213,9 @@ export function createLauncherStore() {
     get traceId() { return traceId; },
     get chips() { return chips; },
     get pastedText() { return pastedText; },
+    get hasPastedTextRegexMatch() { return pastedBaseHits.some((hit) => hit.match_type === "regex"); },
     get pastedFiles() { return pastedFiles; },
+    get pastedImage() { return pastedImage; },
     get hasPastedImage() { return pastedImage !== null; },
     get suggestions() { return suggestions; },
     get recentItems() { return recentItems; },
@@ -1136,15 +1232,18 @@ export function createLauncherStore() {
     get selectedRow() { return selectedRow; },
     get selectedCol() { return selectedCol; },
     get hits() { return hits; },
+    get searchView() { return searchView; },
     get mainPushGroups() { return mainPushGroups; },
     get searchLoading() { return searchLoading; },
     get searchError() { return searchError; },
+    get lastSearchMs() { return lastSearchMs; },
     get listSession() { return listSession; },
     get subInput() { return subInput; },
     get listSelectedIndex() { return listSelectedIndex; },
     set listSelectedIndex(v: number) { listSelectedIndex = v; },
     get listLoading() { return listLoading; },
     get listError() { return listError; },
+    get lastListSearchMs() { return lastListSearchMs; },
     get statusBanner() { return statusBanner; },
     set statusBanner(v: { kind: "info" | "success" | "error"; text: string } | null) {
       statusBanner = v;
@@ -1158,11 +1257,13 @@ export function createLauncherStore() {
     get dagEvents() { return dagEvents; },
     get pendingHitl() { return pendingHitl; },
     get dshOpen() { return dshOpen; },
+    get settingsOpen() { return settingsOpen; },
     get dshLogs() { return dshLogs; },
     get faults() { return faults; },
     get faultPending() { return faultPending; },
     get faultError() { return faultError; },
     get syncPending() { return syncPending; },
+    get syncError() { return syncError; },
     get lastSyncResult() { return lastSyncResult; },
     get themePreference() { return themePreference; },
     get resolvedTheme() { return resolvedTheme; },
@@ -1187,6 +1288,7 @@ export function createLauncherStore() {
     selectMainPushItem,
     enterMainPushGroup,
     onQueryChange,
+    refreshIndexedSearch,
     setPastedText,
     setPastedFiles,
     setNativeFilePaths,
@@ -1213,6 +1315,9 @@ export function createLauncherStore() {
     submitAgentTurn,
     removeChip,
     refreshDshLogs,
+    openSettings,
+    closeSettings,
+    toggleSettings,
     toggleDsh,
     updateFault,
     syncZtoolsPlugins,

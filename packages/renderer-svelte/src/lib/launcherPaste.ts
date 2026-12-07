@@ -1,6 +1,7 @@
 import { invokeSafe, isTauriRuntime } from "./ipc";
 import type { LauncherMode, PastedFileItem } from "./ipc";
 import { decodeNativeLauncherImage, isLauncherImage } from "./launcherImage";
+import { isMacPlatform } from "./launcherSettings";
 
 /** The launcher's current input, chips and typed selection actions. */
 interface LauncherPasteTarget {
@@ -29,7 +30,7 @@ export type NativePaste =
 export function createLauncherPaste(
   store: LauncherPasteTarget,
   readSelection = readNativePaste,
-  isDesktop = isTauriRuntime,
+  hasNativePaste = () => isTauriRuntime() && isMacPlatform(navigator.platform || navigator.userAgent),
 ): (event: ClipboardEvent, input: HTMLInputElement | undefined, composing: boolean) => Promise<void> {
   let pending: AbortController | undefined;
 
@@ -38,15 +39,12 @@ export function createLauncherPaste(
     if (store.mode === "list" || composing || !input) return;
     const clipboard = event.clipboardData;
     const files = Array.from(clipboard?.files ?? []);
-    const image = files[0];
-    if (store.mode === "search" && files.length === 1 && isLauncherImage(image)) {
-      event.preventDefault();
-      await store.setPastedImage(image);
-      return;
-    }
+    const image = store.mode === "search" && files.length === 1 && isLauncherImage(files[0])
+      ? files[0]
+      : undefined;
     const text = clipboard?.getData("text/plain") ?? "";
     const empty = !input.value.trim() && input.selectionStart === input.selectionEnd;
-    if (store.mode === "search" && event.isTrusted && empty && isDesktop()) {
+    if (store.mode === "search" && event.isTrusted && (empty || !text || image) && hasNativePaste()) {
       event.preventDefault();
       const controller = new AbortController();
       const { signal } = controller;
@@ -63,6 +61,8 @@ export function createLauncherPaste(
             store.hasPastedImage !== hasPastedImage || store.dshOpen !== dshOpen) return;
         if (selection?.kind === "files" && selection.paths.length) {
           await store.setNativeFilePaths(selection.paths);
+        } else if (image) {
+          await store.setPastedImage(image);
         } else if (selection?.kind === "image") {
           const nativeImage = decodeNativeLauncherImage(selection.dataUrl);
           if (nativeImage) await store.setPastedImage(nativeImage);
@@ -75,6 +75,11 @@ export function createLauncherPaste(
         controller.abort();
         if (pending === controller) pending = undefined;
       }
+      return;
+    }
+    if (image) {
+      event.preventDefault();
+      await store.setPastedImage(image);
       return;
     }
     if (files.length > 0) {

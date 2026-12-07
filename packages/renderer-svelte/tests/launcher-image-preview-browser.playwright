@@ -1,0 +1,114 @@
+// Start Vite, open its URL with playwright-cli, then run-code --filename.
+async (page) => {
+  const timeout = 3500;
+  const input = page.getByRole("combobox");
+  const remove = page.getByRole("button", { name: "清除图片" });
+  const chip = page.locator(".pasted-files").filter({ has: remove });
+  const preview = chip.locator("canvas");
+  const assert = (condition, message) => {
+    if (!condition) throw new Error(message);
+  };
+
+  async function pasteImage(name, type, color, dimensions) {
+    await input.evaluate(async (field, { name, type, color, dimensions }) => {
+      const fixture = document.createElement("canvas");
+      fixture.width = 16;
+      fixture.height = 8;
+      const context = fixture.getContext("2d");
+      context.fillStyle = color;
+      context.fillRect(0, 0, fixture.width, fixture.height);
+      const blob = await new Promise((resolve) => fixture.toBlob(resolve, type, 1));
+      let contents = blob;
+      if (dimensions) {
+        contents = await blob.arrayBuffer();
+        const header = new DataView(contents);
+        header.setUint32(16, dimensions[0]);
+        header.setUint32(20, dimensions[1]);
+      }
+      const data = new DataTransfer();
+      data.items.add(new File([contents], name, { type }));
+      field.dispatchEvent(new ClipboardEvent("paste", {
+        clipboardData: data, bubbles: true, cancelable: true,
+      }));
+    }, { name, type, color, dimensions });
+  }
+
+  async function samplePreview() {
+    await preview.waitFor({ state: "visible", timeout });
+    return preview.evaluate((canvas) => {
+      const { width, height } = canvas;
+      const context = canvas.getContext("2d");
+      const pixel = (x, y) => Array.from(context.getImageData(x, y, 1, 1).data);
+      return { center: pixel(width / 2, height / 2), top: pixel(width / 2, 0) };
+    });
+  }
+
+  await page.reload();
+  await input.fill("old query");
+  await pasteImage("red.png", "image/png", "#ff0000");
+  await remove.waitFor({ state: "visible", timeout });
+  assert(await input.inputValue() === "", "image paste must replace the old query");
+  assert((await chip.innerText()).includes("已粘贴图片"), "image label must be visible");
+  const png = await samplePreview();
+  assert(png.center.join() === "255,0,0,255", "PNG preview must paint the pasted image");
+  assert(png.top[3] === 0, "wide images must keep their aspect ratio");
+
+  await page.evaluate(() => {
+    const decode = globalThis.createImageBitmap;
+    const pending = new Map();
+    const calls = [];
+    const closed = [];
+    const headersRead = [];
+    const slice = File.prototype.slice;
+    File.prototype.slice = function (...options) {
+      const blob = slice.apply(this, options);
+      const name = this.name;
+      const read = blob.arrayBuffer.bind(blob);
+      blob.arrayBuffer = async () => {
+        const bytes = await read();
+        setTimeout(() => headersRead.push(name), 0);
+        return bytes;
+      };
+      return blob;
+    };
+    globalThis.createImageBitmap = async (file, ...options) => {
+      const { name } = file;
+      calls.push(name);
+      const bitmap = await decode(file, ...options);
+      if (name === "obsolete.png") {
+        const close = bitmap.close.bind(bitmap);
+        bitmap.close = () => {
+          closed.push(name);
+          close();
+        };
+        await new Promise((resolve) => pending.set(name, resolve));
+      }
+      return bitmap;
+    };
+    globalThis.previewProbe = { pending, calls, closed, headersRead };
+  });
+
+  await pasteImage("obsolete.png", "image/png", "#0000ff");
+  await page.waitForFunction(() => globalThis.previewProbe.pending.has("obsolete.png"), null, { timeout });
+  await pasteImage("current.jpg", "image/jpeg", "#00ff00");
+  const jpeg = await samplePreview();
+  assert(jpeg.center[1] > 240 && jpeg.center[0] < 16 && jpeg.center[2] < 16, "JPEG preview must paint the new image");
+  await page.evaluate(() => globalThis.previewProbe.pending.get("obsolete.png")());
+  await page.waitForFunction(() => globalThis.previewProbe.closed.includes("obsolete.png"), null, { timeout });
+  assert((await samplePreview()).center.join() === jpeg.center.join(), "obsolete decoding must leave the current preview intact");
+
+  for (const [name, dimensions] of [["wide.png", [4097, 8]], ["large-area.png", [4000, 2001]]]) {
+    await pasteImage(name, "image/png", "#ffff00", dimensions);
+    await page.waitForFunction((name) => globalThis.previewProbe.headersRead.includes(name), name, { timeout });
+    await preview.waitFor({ state: "hidden", timeout });
+    await chip.locator("svg").waitFor({ state: "visible", timeout });
+    assert(!(await page.evaluate((name) => globalThis.previewProbe.calls.includes(name), name)),
+      "oversized dimensions must fall back before decoding");
+  }
+
+  await remove.click();
+  await chip.waitFor({ state: "hidden", timeout });
+  assert(await input.evaluate((field) => field === document.activeElement), "removal must return focus to search");
+
+  return { pngPixels: png, jpegPixels: jpeg, obsoleteClosed: true, oversizedFallback: true, focusRestored: true };
+}

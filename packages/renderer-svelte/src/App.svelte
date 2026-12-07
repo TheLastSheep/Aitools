@@ -1,7 +1,10 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import AToolsMark from "./components/AToolsMark.svelte";
+  import ClipboardImagePreview from "./components/ClipboardImagePreview.svelte";
   import DshPanel from "./components/DshPanel.svelte";
+  import SettingsPanel from "./components/SettingsPanel.svelte";
+  import PluginManagerPanel from "./components/PluginManagerPanel.svelte";
   import {
     isTauriRuntime,
     setMainWindowHeight,
@@ -10,18 +13,18 @@
     type PastedFileItem,
   } from "./lib/ipc";
   import { createLauncherPaste } from "./lib/launcherPaste";
-  import { mainPushRows } from "./lib/mainPush";
+  import { buildListModeResults, partitionSearchHits } from "./lib/launcherSearchResults";
+  import { isMacPlatform, isSettingsShortcut } from "./lib/launcherSettings";
+  import { mainPushRows, resolveActiveSearchOptionId } from "./lib/mainPush";
   import { listenNativeFileDrop } from "./lib/nativeFileDrop";
   import {
     buildAggregateNavigationGrid,
-    buildListModeResults,
     chipShortLabel,
     getSectionSelectedIndex,
     getVisibleSectionItems,
     highlightSegments,
     hitIdentityKey,
     hitKindBadge,
-    partitionSearchHits,
     shouldInvertIcon,
     squircleStyle,
     truncateMiddle,
@@ -52,8 +55,13 @@
 
   const store = createLauncherStore();
   const paste = createLauncherPaste(store);
+  const isMac =
+    typeof navigator !== "undefined"
+      ? isMacPlatform(navigator.platform || navigator.userAgent)
+      : true;
 
   let shellEl: HTMLElement | undefined = $state();
+  let pluginManagerOpen = $state(false);
   let searchBarEl: HTMLElement | undefined = $state();
   let searchActionsEl: HTMLElement | undefined = $state();
   let dropdownEl: HTMLElement | undefined = $state();
@@ -104,12 +112,15 @@
     return "搜索应用、插件或输入指令，Tab 切换 AI...";
   });
 
-  const partitionedSearch = $derived(partitionSearchHits(store.hits));
+  const partitionedSearch = $derived(store.searchView ?? partitionSearchHits(
+    store.hits,
+    store.pastedText ? { hasRegexMatch: store.hasPastedTextRegexMatch } : undefined,
+  ));
   const bestSearchResults = $derived(partitionedSearch.bestSearchResults);
   const bestMatches = $derived(partitionedSearch.bestMatches);
   const recommendations = $derived(partitionedSearch.recommendations);
   const listModeResults = $derived(
-    hasSearchContent ? buildListModeResults(store.hits, store.query) : [],
+    hasSearchContent ? (store.searchView?.list ?? buildListModeResults(store.hits, store.query)) : [],
   );
 
   const visibleRecentItems = $derived(
@@ -221,6 +232,7 @@
       store.suggestions.length === 0 &&
       store.chips.length === 0 &&
       !store.dshOpen &&
+      !store.settingsOpen &&
       !store.statusBanner &&
       !store.searchError &&
       !store.searchLoading,
@@ -230,6 +242,7 @@
     store.mode === "search" &&
       (Boolean(store.searchError) ||
         flatSearchHits.length > 0 ||
+        (hasSearchContent && store.searchViewMode !== "list" && store.mainPushGroups.length > 0) ||
         (hasSearchContent && !store.searchLoading) ||
         store.suggestions.length > 0 ||
         (showHomeGrid &&
@@ -243,6 +256,7 @@
       !isIdleCompact &&
       (Boolean(store.statusBanner) ||
         store.dshOpen ||
+        store.settingsOpen ||
         (store.mode === "list" && Boolean(store.listSession)) ||
         store.mode === "agent" ||
         hasSearchPanelContent),
@@ -251,15 +265,27 @@
   const ariaExpandedState = $derived(
     store.mode === "list"
       ? (store.listSession?.items.length ?? 0) > 0
-      : store.mode === "search" && hasSearchContent && flatSearchHits.length > 0,
+      : store.mode === "search" &&
+          !store.settingsOpen &&
+          hasSearchContent &&
+          (flatSearchHits.length > 0 ||
+            (store.searchViewMode !== "list" && store.mainPushGroups.length > 0)),
   );
 
   const ariaActivedescendantId = $derived.by(() => {
     if (store.mode === "list" && (store.listSession?.items.length ?? 0) > 0) {
       return `list-option-${store.listSelectedIndex}`;
     }
-    if (store.mode === "search" && hasSearchContent && activeSearchFlatIndex >= 0) {
-      return `hit-option-${activeSearchFlatIndex}`;
+    if (store.mode === "search" && !store.settingsOpen) {
+      return resolveActiveSearchOptionId({
+        hasSearchContent,
+        searchViewMode: store.searchViewMode,
+        selectedRow: store.selectedRow,
+        selectedCol: store.selectedCol,
+        activeSearchFlatIndex,
+        activeRowType: navigationGrid[store.selectedRow]?.type,
+        gridLength: navigationGrid.length,
+      });
     }
     return undefined;
   });
@@ -289,6 +315,11 @@
     if (document.body && document.body.scrollTop !== 0) {
       document.body.scrollTop = 0;
     }
+  }
+
+  function closePluginManager() {
+    pluginManagerOpen = false;
+    void tick().then(() => document.getElementById("settings-plugin-manager-open")?.focus());
   }
 
   function focusSearchInput() {
@@ -387,6 +418,10 @@
   });
 
   $effect(() => {
+    if (!store.settingsOpen) pluginManagerOpen = false;
+  });
+
+  $effect(() => {
     void activeInputValue;
     void composingText;
     void isComposing;
@@ -439,6 +474,12 @@
     void store.pastedFiles;
     void store.hasPastedImage;
     void store.dshOpen;
+    void store.settingsOpen;
+    void pluginManagerOpen;
+    void store.syncPending;
+    void store.lastSyncResult;
+    void store.syncError;
+    void store.mainPushGroups;
     void store.statusBanner;
     void store.searchError;
     void store.searchLoading;
@@ -480,11 +521,18 @@
       scrollIntoDropdownContainer(`list-option-${store.listSelectedIndex}`);
       return;
     }
-    if (store.mode === "search") {
-      if (hasSearchContent && activeSearchFlatIndex >= 0) {
-        scrollIntoDropdownContainer(`hit-option-${activeSearchFlatIndex}`);
-      } else {
-        scrollIntoDropdownContainer(`home-option-${store.selectedRow}-${store.selectedCol}`);
+    if (store.mode === "search" && !store.settingsOpen) {
+      const targetId = resolveActiveSearchOptionId({
+        hasSearchContent,
+        searchViewMode: store.searchViewMode,
+        selectedRow: store.selectedRow,
+        selectedCol: store.selectedCol,
+        activeSearchFlatIndex,
+        activeRowType: navigationGrid[store.selectedRow]?.type,
+        gridLength: navigationGrid.length,
+      });
+      if (targetId) {
+        scrollIntoDropdownContainer(targetId);
       }
     }
   });
@@ -630,6 +678,15 @@
     });
 
     items.push({
+      id: "toggle-settings",
+      label: store.settingsOpen ? "关闭设置" : "打开设置",
+      shortcut: isMac ? "⌘," : "Ctrl+,",
+      action: () => {
+        store.toggleSettings();
+      },
+    });
+
+    items.push({
       id: "toggle-dsh",
       label: store.dshOpen ? "关闭诊断面板" : "打开诊断面板",
       shortcut: "⌘⇧D",
@@ -651,6 +708,16 @@
         shortcut: "Esc",
         action: () => {
           store.exitListToSearch();
+          focusSearchInput();
+        },
+      },
+      {
+        id: "open-settings",
+        label: "打开设置",
+        shortcut: isMac ? "⌘," : "Ctrl+,",
+        action: () => {
+          store.exitListToSearch();
+          store.openSettings();
           focusSearchInput();
         },
       },
@@ -740,6 +807,35 @@
       e.preventDefault();
       store.toggleSearchViewMode();
       focusSearchInput();
+      return;
+    }
+
+    if (isSettingsShortcut(e)) {
+      e.preventDefault();
+      closeContextMenu();
+      if (store.mode === "search") {
+        store.toggleSettings();
+        if (!store.settingsOpen) {
+          focusSearchInput();
+        }
+      }
+      return;
+    }
+
+    if (store.settingsOpen) {
+      if (e.key === "Escape" && pluginManagerOpen) {
+        e.preventDefault();
+        closePluginManager();
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        void store.handleEscape().then(() => {
+          if (store.mode === "search") {
+            focusSearchInput();
+          }
+        });
+      }
       return;
     }
 
@@ -976,11 +1072,12 @@
   }
 
   function handleDropdownClick(e: MouseEvent) {
+    if (store.settingsOpen) return;
     const target = e.target as HTMLElement | null;
     if (!target) return;
     if (
       target.closest(
-        "button, input, select, a, [role='menu'], [role='menuitem'], .app-item, .list-item, .push-item, .dsh-panel, .hitl-card",
+        "button, input, select, a, [role='menu'], [role='menuitem'], .app-item, .list-item, .push-item, .dsh-panel, .settings-panel, .hitl-card",
       )
     ) {
       return;
@@ -1185,8 +1282,9 @@
         {/if}
 
         {#if store.mode !== "list"}
-          {#if store.hasPastedImage}
+          {#if store.pastedImage}
             <div class="pasted-files">
+              <ClipboardImagePreview image={store.pastedImage} />
               <span class="file-info"><span class="file-name">已粘贴图片</span></span>
               <button type="button" class="pasted-remove" aria-label="清除图片" onclick={() => {
                 void store.clearPastedImage();
@@ -1481,15 +1579,26 @@
           <button
             type="button"
             class="avatar-wrapper avatar-btn"
-            aria-label={store.mode === "agent" ? "Switch back to Search" : "Switch to AI Agent"}
-            title={store.mode === "agent" ? "返回搜索模式" : "切换到 AI 模式 (Tab)"}
+            class:active={store.mode === "search" && store.settingsOpen}
+            aria-pressed={store.mode === "search" ? store.settingsOpen : undefined}
+            aria-label={store.mode === "agent"
+              ? "返回搜索模式"
+              : store.settingsOpen
+                ? "关闭设置"
+                : "打开设置"}
+            title={store.mode === "agent"
+              ? "返回搜索模式"
+              : `${store.settingsOpen ? "关闭设置" : "打开设置"} (${isMac ? "⌘," : "Ctrl+,"})`}
             onclick={() => {
               if (store.mode === "agent") {
                 store.exitAgentToSearch();
+                focusSearchInput();
               } else {
-                void store.promoteToAgent();
+                store.toggleSettings();
+                if (!store.settingsOpen) {
+                  focusSearchInput();
+                }
               }
-              focusSearchInput();
             }}
           >
             <span class="avatar-container">
@@ -1530,7 +1639,32 @@
         {/if}
 
         {#if store.mode === "search"}
-          {#if store.searchError}
+          {#if store.settingsOpen}
+            {#if pluginManagerOpen}
+              <PluginManagerPanel traceId={store.traceId} onBack={closePluginManager} onChanged={() => { void store.refreshIndexedSearch(); }} />
+            {:else}
+            <SettingsPanel
+              themePreference={store.themePreference}
+              searchViewMode={store.searchViewMode}
+              syncPending={store.syncPending}
+              syncError={store.syncError}
+              lastSyncResult={store.lastSyncResult}
+              {isMac}
+              onChangeTheme={(next) => store.setThemePreference(next)}
+              onChangeSearchViewMode={(next) => store.setSearchViewMode(next)}
+              onSyncPlugins={() => void store.syncZtoolsPlugins()}
+              onOpenPlugins={() => { pluginManagerOpen = true; }}
+              onOpenDsh={() => {
+                store.closeSettings();
+                if (!store.dshOpen) void store.toggleDsh();
+              }}
+              onClose={() => {
+                store.closeSettings();
+                focusSearchInput();
+              }}
+            />
+            {/if}
+          {:else if store.searchError}
             <div class="inline-alert error" role="alert">{store.searchError}</div>
           {:else if hasSearchContent}
             {#if flatSearchHits.length > 0 || (store.searchViewMode !== "list" && store.mainPushGroups.length > 0)}
@@ -1876,8 +2010,21 @@
                         title={group.plugin_name}
                         onclick={() => void store.enterMainPushGroup(group)}
                       >
-                        <span class="section-title">{group.explain || group.plugin_name}</span>
-                        <span class="expand-btn-text">进入应用 ›</span>
+                        <span class="section-title-row">
+                          {#if groupIcon}
+                            <img
+                              class="section-icon"
+                              src={groupIcon}
+                              alt=""
+                              width="15"
+                              height="15"
+                              draggable="false"
+                              onerror={() => markIconBroken(`mpg:${group.plugin_id}:${group.feature_code}`)}
+                            />
+                          {/if}
+                          <span class="section-title">{group.explain || group.plugin_name}</span>
+                        </span>
+                        <span class="expand-btn-text main-push-action">进入应用 ›</span>
                       </button>
                       <div class="push-list" role="listbox" aria-label={group.explain || group.plugin_name}>
                         {#each group.items as item, idx (`${idx}:${item.text}`)}
@@ -1893,9 +2040,9 @@
                             class:selected={isSelected}
                             onclick={() => void store.selectMainPushItem(group, item)}
                           >
-                            <span class="push-icon" aria-hidden="true">
+                            <span class="push-icon main-push-icon" aria-hidden="true">
                               {#if itemIcon}
-                                <img src={itemIcon} alt="" width="18" height="18" draggable="false" onerror={() => markIconBroken(iconKey)} />
+                                <img src={itemIcon} alt="" width="20" height="20" draggable="false" onerror={() => markIconBroken(iconKey)} />
                               {/if}
                             </span>
                             <span class="push-content">
@@ -1905,7 +2052,11 @@
                                 {/each}
                               </span>
                               {#if item.title}
-                                <span class="item-subtitle">{item.title}</span>
+                                <span class="item-subtitle">
+                                  {#each highlightSegments(item.title, store.pastedText || store.query) as seg, sIdx (sIdx)}
+                                    {#if seg.match}<mark class="highlight">{seg.text}</mark>{:else}{seg.text}{/if}
+                                  {/each}
+                                </span>
                               {/if}
                             </span>
                           </button>
@@ -2854,6 +3005,10 @@
     transform: scale(0.96);
   }
 
+  .avatar-btn.active {
+    box-shadow: 0 0 0 2px var(--accent);
+  }
+
   .avatar-btn:active,
   .list-avatar-btn:active {
     transform: scale(0.94);
@@ -2983,6 +3138,21 @@
     }
   }
 
+  .section-title-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .section-icon {
+    width: 15px;
+    height: 15px;
+    object-fit: contain;
+    border-radius: 3px;
+    flex: 0 0 15px;
+  }
+
   .section-title {
     font-size: 13.5px;
     font-weight: 600;
@@ -3085,14 +3255,18 @@
   }
 
   .item-title mark.highlight,
-  .app-name mark.highlight {
+  .app-name mark.highlight,
+  .push-title mark.highlight,
+  .push-item .item-subtitle mark.highlight {
     background-color: transparent;
     color: var(--highlight);
     font-weight: 600;
   }
 
   .list-item.selected .item-title mark.highlight,
-  .app-item.selected .app-name mark.highlight {
+  .app-item.selected .app-name mark.highlight,
+  .push-item.selected .push-title mark.highlight,
+  .push-item.selected .item-subtitle mark.highlight {
     color: var(--highlight-selected);
   }
 
@@ -3180,16 +3354,35 @@
     flex: 0 0 22px;
   }
 
+  .push-icon.main-push-icon {
+    width: 20px;
+    height: 20px;
+    flex: 0 0 20px;
+    border-radius: 4px;
+    background: transparent;
+    color: inherit;
+  }
+
+  .push-icon.main-push-icon img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    border-radius: 3px;
+  }
+
   .push-content {
     flex: 1;
     min-width: 0;
     display: flex;
-    align-items: center;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 1px;
   }
 
   .push-title {
     font-size: 13px;
     font-weight: 500;
+    line-height: 20px;
     color: var(--text-primary);
     overflow: hidden;
     text-overflow: ellipsis;

@@ -31,5 +31,7 @@ export async function listenNativeFileDrop(
  * @example fileNameForChip('/Users/me/a.txt'); // 'a.txt'
  */
 export function fileNameForChip(path: string): string {
-  return path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+  // Native POSIX paths start with "/"; a backslash can be part of the filename.
+  const segments = path.startsWith("/") ? path.split("/") : path.split(/[\\/]/);
+  return segments.filter(Boolean).at(-1) ?? path;
 }

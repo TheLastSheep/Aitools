@@ -1,0 +1,94 @@
+// Run with playwright-cli run-code --filename after starting the Vite renderer.
+// This is a browser audit, not a replacement for the native WebKit check.
+async (page) => {
+  const results = [];
+  const selector = '.app-item:not(.selected) mark.highlight';
+  const inspect = async (css, label) => {
+    const data = await page.locator(css).first().evaluate((el) => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const rgba = (value) => {
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = value;
+        ctx.fillRect(0, 0, 1, 1);
+        return Array.from(ctx.getImageData(0, 0, 1, 1).data);
+      };
+      let current = el, layers = [];
+      while (current) {
+        layers.push(rgba(getComputedStyle(current).backgroundColor));
+        if (current === document.documentElement) break;
+        current = current.parentElement;
+      }
+      let bg = [255, 255, 255];
+      for (const layer of layers.reverse()) {
+        const a = layer[3] / 255;
+        bg = layer.slice(0, 3).map((v, i) => v * a + bg[i] * (1 - a));
+      }
+      const fg = rgba(getComputedStyle(el).color).slice(0, 3);
+      const lum = (rgb) => {
+        const [r,g,b] = rgb.map((v) => { let s = v / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const [a,b] = [lum(fg), lum(bg)].sort((x,y) => y-x);
+      return { ratio: (a + 0.05) / (b + 0.05), fg, bg, layers };
+    });
+    results.push({ label, ...data });
+    if (data.ratio < 4.5) throw new Error(`${label}: ${data.ratio.toFixed(3)} < 4.5`);
+  };
+  await page.setViewportSize({ width: 800, height: 800 });
+  await page.goto('http://127.0.0.1:1420/');
+  await page.evaluate(() => localStorage.setItem('aitools:search-mode', 'aggregate'));
+  await page.reload();
+  await page.addStyleTag({ content: '*, *::before, *::after { transition: none !important; animation: none !important } html { background: var(--test-backdrop) !important }' });
+  const setTheme = async (pref, system) => {
+    await page.emulateMedia({ colorScheme: system });
+    await page.getByRole('button', { name: '打开设置' }).click();
+    await page.locator(`input[name="settings-theme"][value="${pref}"]`).check({ force: true });
+    await page.keyboard.press('Escape');
+    const resolved = pref === 'system' ? system : pref;
+    await page.waitForFunction((value) => document.documentElement.dataset.atoolsTheme === value, resolved);
+  };
+  for (const [pref, system] of [['system','light'], ['system','dark'], ['light','dark'], ['dark','light']]) {
+    await setTheme(pref, system);
+    for (const gray of [0,128,255]) {
+      await page.evaluate((gray) => document.documentElement.style.setProperty('--test-backdrop', `rgb(${gray},${gray},${gray})`), gray);
+      const base = `${pref}/${system}/${gray}`;
+      const input = page.getByRole('combobox');
+      await input.fill('');
+      await inspect('.placeholder-text', `${base}/placeholder`);
+      await inspect('.tab-target-hint', `${base}/tab`);
+      await input.fill('a');
+      await page.locator(selector).first().waitFor();
+      await inspect(selector, `${base}/mark-normal`);
+      await inspect('.app-item.selected mark.highlight', `${base}/mark-selected`);
+      await page.locator(selector).first().hover();
+      await inspect(selector, `${base}/mark-hover`);
+      await page.mouse.down();
+      await inspect(selector, `${base}/mark-active`);
+      await page.mouse.move(799, 799);
+      await page.mouse.up();
+      if (await page.locator('.expand-btn-text').count()) {
+        await inspect('.expand-btn-text', `${base}/expand`);
+        await page.locator('.section-header.clickable').first().hover();
+        await inspect('.expand-btn-text', `${base}/expand-hover`);
+      }
+      await input.focus();
+      await page.keyboard.press('Control+Shift+L');
+      const listMark = '.list-item:not(.selected) .item-title mark.highlight';
+      await page.locator(listMark).first().waitFor();
+      await inspect(listMark, `${base}/list-normal`);
+      await inspect('.list-item.selected .item-title mark.highlight', `${base}/list-selected`);
+      await page.locator(listMark).first().hover();
+      await inspect(listMark, `${base}/list-hover`);
+      await page.mouse.down();
+      await inspect(listMark, `${base}/list-active`);
+      await page.mouse.move(799, 799);
+      await page.mouse.up();
+      await input.focus();
+      await page.keyboard.press('Control+Shift+L');
+      await page.locator(selector).first().waitFor();
+    }
+  }
+  return { count: results.length, minimum: results.reduce((a,b) => a.ratio < b.ratio ? a : b), samples: results.filter(x => x.ratio < 4.7) };
+}
