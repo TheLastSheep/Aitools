@@ -1,0 +1,229 @@
+# SPEC-009-R8 — green evidence for the gate harness (node 13, 2026-12-09)
+
+Every block here is pasted from a run of the files that this commit carries, not from an earlier
+draft. Library under test: `scripts/aitools-gate.sh`
+sha256=f7dd130712f16e1dd3ec2935548b4af30bfa768b6723d8a508de17e6ec79978c
+Selftest driver: `scripts/aitools-gate-selftest.sh`
+sha256=62a1e4a3ff517eaf9468f432e15f7463cc21f3fe1910f441c87cd477b7e9320a
+
+G1 is the R8 Rule-3 requirement: the harness must show it can tell a false green from a real one.
+19 scenarios, of which 13 are failure shapes recorded in §5 of the acceptance checklist; the naive
+model is the pre-node-13 practice ("exit == 0 is the whole assertion") run over the same scenarios.
+
+## G1 — `bash scripts/aitools-gate.sh --selftest` (exit 0)
+
+```
+# SPEC-009-R8 harness selftest (bash 3.2.57(1)-release)
+gate_script=/Users/harris/Desktop/aitools/scripts/aitools-gate.sh exists=true
+
+CASE happy                    ok      strict=PASS reason=-
+     naive=PASS
+CASE silent_zero_exit         ok      strict=FAIL reason=no_reading
+     naive=PASS  <-- the pre-node-13 practice calls this green
+CASE failing_command          ok      strict=FAIL reason=command_failed
+     naive=FAIL
+CASE missing_package_script   ok      strict=FAIL reason=missing_package_script
+     naive=PASS  <-- the pre-node-13 practice calls this green
+CASE present_package_script   ok      strict=PASS reason=-
+     naive=PASS
+CASE placeholder_binary       ok      strict=FAIL reason=placeholder_binary
+     naive=PASS  <-- the pre-node-13 practice calls this green
+CASE real_binary              ok      strict=PASS reason=-
+     naive=PASS
+CASE missing_binary           ok      strict=FAIL reason=missing_binary
+     naive=PASS  <-- the pre-node-13 practice calls this green
+CASE discovery_mismatch       ok      strict=FAIL reason=discovery_mismatch
+     naive=PASS  <-- the pre-node-13 practice calls this green
+CASE empty_discovery          ok      strict=FAIL reason=empty_discovery
+     naive=PASS  <-- the pre-node-13 practice calls this green
+CASE exact_discovery          ok      strict=PASS reason=-
+     naive=PASS
+CASE reading_below_minimum    ok      strict=FAIL reason=reading_below_minimum
+     naive=PASS  <-- the pre-node-13 practice calls this green
+CASE zero_expected            ok      strict=PASS reason=-
+     naive=PASS
+CASE no_positive_minimum      ok      strict=FAIL reason=no_positive_evidence
+     naive=PASS  <-- the pre-node-13 practice calls this green
+CASE no_assertions            ok      strict=FAIL reason=no_assertions
+     naive=PASS  <-- the pre-node-13 practice calls this green
+CASE count_zero_discovery     ok      strict=FAIL reason=empty_discovery
+     naive=PASS  <-- the pre-node-13 practice calls this green
+CASE count_exact_discovery    ok      strict=PASS reason=-
+     naive=PASS
+CASE loop_masks_failure       ok      strict=FAIL reason=command_failed
+     naive=PASS  <-- the pre-node-13 practice calls this green
+CASE sum_over_log             ok      strict=FAIL reason=reading_below_minimum
+     naive=PASS  <-- the pre-node-13 practice calls this green
+
+strict_correct=19 strict_wrong=0 scenarios=19
+naive_misverdicts=12 failing_cases=13
+SELFTEST=PASS scenarios=19 naive_misverdicts=12
+```
+
+Reading: `strict_correct=19 strict_wrong=0 scenarios=19`, `naive_misverdicts=12 failing_cases=13`.
+The differential is the point: 12 of the 13 failure shapes look green to the old practice, so a
+harness that only checks exit codes would have passed all twelve. Threshold in the driver is
+`[ "$NAIVE_WRONG" -lt 5 ] -> no_differential_signal`, i.e. a selftest that stops catching these
+regressions fails loudly instead of quietly going vacuous.
+
+
+## G2 — targeted re-runs of the four steps whose assertions were corrected
+
+`bash scripts/aitools-gate.sh --only <step> --log-dir target/gate/node13green`, one step per
+invocation, run against the final library. Each line is the full RESULT record.
+
+```
+RESULT mcp_targets PASS exit=0 runs=4 bytes=10207 discovered=4 passed_client_conformance=6 failed_client_conformance=0 summaries_client_conformance=1 passed_protocol=19 failed_protocol=0 summaries_protocol=1 passed_execution=5 failed_execution=0 summaries_execution=1 passed_lib=37 failed_lib=0 summaries_lib=1
+RESULT replay PASS exit=0 runs=6 bytes=4344 discovered=6 replay_ok=6 replay_fail=0
+RESULT audit PASS exit=0 runs=11 bytes=8891 discovered=11 audit_ok=11 audit_fail=0
+RESULT renderer PASS exit=0 runs=2 bytes=7166 node_version_major=24 has_test_script=0 tests=80 fails=0
+```
+
+What each line proves that the pre-node-13 chain did not:
+
+* `mcp_targets` — `runs=4` and `discovered=4`: four cargo invocations, all exit 0, each scoped to one
+  test target. The node-13 red was this step reporting one blended number while `--test mcp_conformance`
+  exited 101; per-target readings now say `passed_client_conformance=6 passed_protocol=19
+  passed_execution=5 passed_lib=37`, which are exactly the values the checklist records separately.
+* `replay` / `audit` — `runs=6` / `runs=11` with real byte counts. Before the last edit these steps
+  printed `exit=na runs=0 bytes=0` because the loop called cargo inline and threw the output away;
+  the counters were right but the record described a step that had run nothing.
+* `renderer` — `has_test_script=0` asserted as an invariant plus `tests=80 fails=0` read from the
+  direct `node --test` run. `pnpm --filter @aitools/renderer-svelte test` prints nothing and exits 0;
+  that is the original false green and it can no longer pass this step in either direction (if a
+  `test` script is ever added, `has_test_script=0` turns the step red and the reading is re-declared).
+
+## G3 — the uncorrected record, kept so the contrast is auditable
+
+Excerpt from the run taken before the `replay`/`audit` accounting fix (same repo state otherwise).
+The verdicts were correct; the accounting was not:
+
+```
+RESULT replay PASS exit=na runs=0 bytes=0 discovered=6 replay_ok=6 replay_fail=0
+RESULT audit PASS exit=na runs=0 bytes=0 discovered=11 audit_ok=11 audit_fail=0
+```
+
+## G4 — final full run: `bash scripts/aitools-gate.sh --log-dir target/gate/node13final` (exit 0)
+
+Verbatim, all 16 steps, run **after every text edit of this node had landed** — including the numbers this
+log and the spec and checklist now carry, so nothing in the record predates the prose that cites it.
+`gate_exit=0` was captured from the command itself, not from a pipeline.
+
+```
+# aitools-gate 1.0.0 model=strict repo=/Users/harris/Desktop/aitools
+run_dir=target/gate/node13final only=<all>
+
+RESULT fmt PASS exit=0 runs=1 bytes=0 cargo_version_major=1 diff_lines=0
+RESULT clippy PASS exit=0 runs=1 bytes=790 cargo_version_major=1 error_lines=0
+RESULT rustdoc PASS exit=0 runs=1 bytes=884 cargo_version_major=1 error_lines=0 work_lines=1
+RESULT cli_tests PASS exit=0 runs=1 bytes=18554 cargo_version_major=1 passed=169 failed=0 ignored=0 summaries=20 r3e_ok=10
+RESULT workspace_tests PASS exit=0 runs=1 bytes=60577 cargo_version_major=1 passed=546 failed=0 ignored=0 summaries=59
+RESULT mcp_targets PASS exit=0 runs=4 bytes=9455 discovered=4 passed_client_conformance=6 failed_client_conformance=0 summaries_client_conformance=1 passed_protocol=19 failed_protocol=0 summaries_protocol=1 passed_execution=5 failed_execution=0 summaries_execution=1 passed_lib=37 failed_lib=0 summaries_lib=1
+RESULT renderer PASS exit=0 runs=2 bytes=7209 node_version_major=24 has_test_script=0 tests=80 fails=0
+RESULT svelte_check PASS exit=0 runs=1 bytes=164 svelte-check_version_major=4 summary_lines=1 errors=0 warnings=0
+RESULT build PASS exit=0 runs=1 bytes=780 built_ms=800
+RESULT sdk_typecheck PASS exit=0 runs=1 bytes=281 tsc_version_major=5 ts_errors=0 placeholders=0
+RESULT replay PASS exit=0 runs=6 bytes=4344 discovered=6 replay_ok=6 replay_fail=0
+RESULT audit PASS exit=0 runs=11 bytes=8891 discovered=11 audit_ok=11 audit_fail=0
+RESULT checklist_recount PASS exit=0 runs=1 bytes=56 items=46 automated=32 source_only=5 blocked=9 unique=46
+RESULT links PASS exit=0 runs=1 bytes=27 links_checked=156 broken=0
+RESULT provenance PASS exit=0 runs=1 bytes=0 git_version_major=2 ws_lines=0 tags_on_head=0 total_tags=2
+RESULT bench PASS exit=0 runs=1 bytes=1042 cargo_version_major=1 search_p50_us=972 search_p99_us=1373 lmdb_p50_us=0 lmdb_p99_us=1
+gate passed=16 failed=0 model=strict log_dir=target/gate/node13final
+```
+
+`gate passed=16 failed=0` with `links_checked=156 broken=0`: the earlier claims of 142 and 144 links were
+intermediate states of the index rewrite, so §7.1 of the checklist records 156 as the measured value and keeps
+the assertion as a floor (`≥ 100`) rather than a pin. `bench` reads `search_p50_us=972 search_p99_us=1373` here;
+across the node the same binary reported p50 945–972 and p99 1365–2780, which is why the step asserts the
+budgets the bench prints instead of a captured observation.
+
+Per-step logs, so any reading can be traced to the bytes it was extracted from:
+
+```
+total 312
+-rw-r--r--@ 1 harris  staff   8891 Dec  9 05:53 audit.log
+-rw-r--r--@ 1 harris  staff   1042 Dec  9 05:53 bench.log
+-rw-r--r--@ 1 harris  staff    780 Dec  9 05:52 build.log
+-rw-r--r--@ 1 harris  staff     56 Dec  9 05:53 checklist_recount.log
+-rw-r--r--@ 1 harris  staff  18597 Dec  9 05:52 cli_tests.log
+-rw-r--r--@ 1 harris  staff    790 Dec  9 05:52 clippy.log
+-rw-r--r--@ 1 harris  staff      0 Dec  9 05:52 fmt.log
+-rw-r--r--@ 1 harris  staff     27 Dec  9 05:53 links.log
+-rw-r--r--@ 1 harris  staff   9455 Dec  9 05:52 mcp_targets.log
+-rw-r--r--@ 1 harris  staff     55 Dec  9 05:53 provenance.log
+-rw-r--r--@ 1 harris  staff   7209 Dec  9 05:52 renderer.log
+-rw-r--r--@ 1 harris  staff   4344 Dec  9 05:52 replay.log
+-rw-r--r--@ 1 harris  staff    884 Dec  9 05:52 rustdoc.log
+-rw-r--r--@ 1 harris  staff    281 Dec  9 05:52 sdk_typecheck.log
+-rw-r--r--@ 1 harris  staff    164 Dec  9 05:52 svelte_check.log
+-rw-r--r--@ 1 harris  staff  60620 Dec  9 05:52 workspace_tests.log
+```
+
+## G4b — the two document-reading steps, re-run after the last prose tweak
+
+G4 is the full run. Only two steps read repository prose (`links`, `checklist_recount`), and three
+sentences were edited after G4 — the bench range in the node report, the same range in the SPEC-009
+change record, and this block — so those two steps were re-asserted rather than assumed green. The
+fourteen toolchain steps are untouched by prose.
+
+```
+RESULT links PASS exit=0 runs=1 bytes=27 links_checked=156 broken=0
+RESULT checklist_recount PASS exit=0 runs=1 bytes=56 items=46 automated=32 source_only=5 blocked=9 unique=46
+```
+
+## G5 — final-state provenance (captured immediately before the commit)
+
+Re-captured after the last document edit, because the first G5 listed hashes of the spec and checklist
+as they stood before their numbers were corrected to this run — a provenance block that describes a
+state three edits back is the same claim-vs-artifact gap this node exists to close.
+
+The sha256 list covers the files this node carries except this log: appending G4/G5 changes its own
+hash, so a self-hash here would be a claim about a state that no longer exists.
+
+```
+=== git status --short (pre-commit) ===
+ M README.md
+ M docs/README.md
+ M docs/design/agent-native-execution-issues/05-protocol-boundary.md
+ M docs/progress/2026-12-09-12-r3e-pagination.md
+ M docs/progress/README.md
+ M docs/specs/SPEC-009-cli-mcp-skills-and-dsh.md
+ M docs/verification/mcp-external-agent-acceptance.md
+?? docs/progress/2026-12-09-13-gate-script.md
+?? docs/progress/evidence/2026-12-09-13-gate-green.txt
+?? docs/progress/evidence/2026-12-09-13-gate-mutations.txt
+?? docs/progress/evidence/2026-12-09-13-gate-red.txt
+?? docs/progress/evidence/2026-12-09-13-historical-false-greens.txt
+?? scripts/
+
+=== branch / head / upstream ===
+codex/compat-gaps
+407118a0a2c5ded6c99b0e253f01f62aaa5a356c
+origin/codex/compat-gaps
+0	0
+
+=== tags on HEAD / total ===
+0
+2
+
+=== sha256 of the files this node carries ===
+f7dd130712f16e1dd3ec2935548b4af30bfa768b6723d8a508de17e6ec79978c  scripts/aitools-gate.sh
+62a1e4a3ff517eaf9468f432e15f7463cc21f3fe1910f441c87cd477b7e9320a  scripts/aitools-gate-selftest.sh
+3674ee99186b6e119d916f9909394c89d0d2757315a834ba353c4c3cf9449c38  docs/specs/SPEC-009-cli-mcp-skills-and-dsh.md
+9c8072256fb4e0519a5680d91af3be01429c5b3c45dc94e3054c1063be2835d7  docs/verification/mcp-external-agent-acceptance.md
+856de711f4898e3c95e645e2a286690385122f72eed140176dd238cc3a8108cb  docs/design/agent-native-execution-issues/05-protocol-boundary.md
+2018f64a53759fb296ce0ff823d80339552233ba74013b6090c031a4343b7997  docs/progress/2026-12-09-13-gate-script.md
+af1fa3eccda7780e611f1ddf9f15e88f2c7eeb84984813c9343d8b854ac96f28  docs/progress/2026-12-09-12-r3e-pagination.md
+33a463d97a33c64424104bb7b1813980a9deb82a42902ff7ef6477092546d278  docs/progress/README.md
+f4c808e502831928b95d3ea016b84b29fbe1cceee24187c228bd2e991ba98a5e  docs/README.md
+f061035f10dcc0a9c0a92d59412c060e2af04e5039b0551fe2ea13f5d13eef79  README.md
+863d0ac5335fafe5c6808bbabefa74502f12e506e16500d53ac50df6e90fd44f  docs/progress/evidence/2026-12-09-13-gate-red.txt
+486b5e503884f893e07f9492d4c9e5ee5cceedc3ccc55616077242ddd3d5a6a5  docs/progress/evidence/2026-12-09-13-gate-mutations.txt
+5ea0c9f5683245f8204c34a26feb32cd50a80a18fa3634ad756b589d9c3b0e67  docs/progress/evidence/2026-12-09-13-historical-false-greens.txt
+
+=== cargo fmt --all -- --check ===
+fmt_exit=0
+=== git diff --check ===
+diff_check_exit=0
+```

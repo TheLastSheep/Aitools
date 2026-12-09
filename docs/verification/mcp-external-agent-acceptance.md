@@ -6,10 +6,11 @@
 
 ## 1. 依据与边界
 
-- 规格条款：[SPEC-009-R3b、R3c 与 R3e](../specs/SPEC-009-cli-mcp-skills-and-dsh.md)。R3b 定义帧与版本合同，R3c 规定"验收必须可执行、且被阻塞的那一半必须点名"，R3e 定义 `tools/list` 的分页、排序与游标过期合同（节点 12）。
+- 规格条款：[SPEC-009-R3b、R3c、R3e 与 R8](../specs/SPEC-009-cli-mcp-skills-and-dsh.md)。R3b 定义帧与版本合同，R3c 规定"验收必须可执行、且被阻塞的那一半必须点名"，R3e 定义 `tools/list` 的分页、排序与游标过期合同（节点 12），R8 规定"复跑方式必须是一个可执行门禁、绿色步骤必须交出一个读数"（节点 13）。
 - 实现：`crates/aitools-cli/src/mcp.rs`，sha256 `345595290f3d273dc3591f5ec5a5542219fa75a1fc5b3c10995bb3a4839b60b0`（节点 12 末态；节点 9/10/11 期间该文件一直是 `26d0480edb4af96b…`，R3e 是首次改动）。
 - 可执行清单：`crates/aitools-cli/tests/mcp_client_conformance.rs`（6 个用例）与 `crates/aitools-cli/tests/mcp_protocol.rs`（19 个用例），另有 `mcp.rs` 内 `mod tests` 的 5 个 R3e 模块内用例（多页遍历只在这一层可达，见 B15）；三者都启动真实的 `aitools mcp serve --transport stdio` 子进程并读写真实 stdin/stdout。
-- 原始证据：[逐帧往返实录与预算实测](../progress/evidence/2026-12-09-10-r3c-transcripts.txt) · [R3c 变异矩阵](../progress/evidence/2026-12-09-10-r3c-mutations.txt) · [R3e 红](../progress/evidence/2026-12-09-12-r3e-red.txt) / [R3e 绿](../progress/evidence/2026-12-09-12-r3e-green.txt) / [R3e 变异矩阵](../progress/evidence/2026-12-09-12-r3e-mutations.txt) · 节点报告 [2026-12-09-10-r3c-acceptance.md](../progress/2026-12-09-10-r3c-acceptance.md) 与 [2026-12-09-12-r3e-pagination.md](../progress/2026-12-09-12-r3e-pagination.md)。
+- 复跑入口（节点 13 起）：`bash scripts/aitools-gate.sh` —— §7.1 的 16 个步骤，退出码 = 失败步数，日志落 `target/gate/<步骤>/`。脚本自身的验证是 `bash scripts/aitools-gate.sh --selftest`（19 个场景，并把同一批场景跑一遍"退出码即断言"的历史实践模型作差分）。
+- 原始证据：[逐帧往返实录与预算实测](../progress/evidence/2026-12-09-10-r3c-transcripts.txt) · [R3c 变异矩阵](../progress/evidence/2026-12-09-10-r3c-mutations.txt) · [R3e 红](../progress/evidence/2026-12-09-12-r3e-red.txt) / [R3e 绿](../progress/evidence/2026-12-09-12-r3e-green.txt) / [R3e 变异矩阵](../progress/evidence/2026-12-09-12-r3e-mutations.txt) · 节点报告 [2026-12-09-10-r3c-acceptance.md](../progress/2026-12-09-10-r3c-acceptance.md) 与 [2026-12-09-12-r3e-pagination.md](../progress/2026-12-09-12-r3e-pagination.md) · [R8 红](../progress/evidence/2026-12-09-13-gate-red.txt) / [R8 历史假绿复现](../progress/evidence/2026-12-09-13-historical-false-greens.txt) / [R8 变异矩阵](../progress/evidence/2026-12-09-13-gate-mutations.txt) / [R8 绿与终态](../progress/evidence/2026-12-09-13-gate-green.txt) 与节点报告 [2026-12-09-13-gate-script.md](../progress/2026-12-09-13-gate-script.md)。
 - 状态口径（**文档里的说法不算验证状态**）：
   - `automated` — 真实子进程 + 真实帧往返，脚本可复跑，本清单给出字面请求与字面结果。
   - `source-only` — 合同在源码与单元测试里成立，但从当前工具目录出发的合法客户端请求无法到达该分支；不得写成"已对客户端验证"。
@@ -280,7 +281,7 @@ aitools mcp serve --transport stdio
 
 ## 5. 本清单纠正的说法
 
-写清单与复核清单的过程本身发现了八处不能继续留在文档里的说法，处置如下（都是先按事实改判，不是为了让断言成立而放宽）：
+写清单与复核清单的过程本身发现了九处不能继续留在文档里的说法，处置如下（都是先按事实改判，不是为了让断言成立而放宽）：
 
 1. **未列出工具不是 `isError/unsupported_capability`，而是 `-32602`。** 最初按 R3a 的语义把 `file.write` 预期成工具级失败；真实子进程回的是 `-32602 Unknown tool name`。复核 MCP 错误码表后确认实现正确、测试假设错：工具执行失败才是 result，指向不存在工具的调用是协议错误。已改测试预期并在 B9/D2 里把两个分支分清楚。
 2. **裸 `ping` 不属于现代信封。** 曾预期无 `params` 的 `ping` 也带 `_meta.serverInfo`；实测是 `{"id":900,"jsonrpc":"2.0","result":{}}`。era 判定只看 `_meta`，这是 A4 的既有合同，清单按事实记录。
@@ -295,6 +296,8 @@ aitools mcp serve --transport stdio
 7. **§7 的期望读数在节点 11 之后就没跟上，B1 的字节数与"按名排序"也不再是合同（节点 12 修正）。** §7 仍写 conformance `5 passed`、CLI 合计 **153**，而提交态 `dc44cba` 已是 `6`/`159`，节点 12 之后是 `6`/`169`（`mcp_protocol` 15→19、lib 32→37）。B1 原文"完整帧 959 字节""按名排序"同样是过期读数：分页合同生效后同一请求现在是 1071 字节，排序口径也改成 `tool_id`。两处都已按实测改判，并在 B1 里写明"当前目录两种排序口径读数相同"，避免读者以为输出变了。
 
 另外记录一次取证失误：第一轮"超长帧"实录用了 1,000,060 字节，而 1 MiB 是 1,048,576 字节，该帧其实合法、服务端正常回答 `ping`；换成真正超限的帧才拿到 `frame_too_large`。这类"标签写错但数字没错"的情况在实录文件里保留说明，不重写成看起来一次就对。
+
+8. **本节原先的"复跑方式"能产出四种假绿（节点 13）。** 节点 10/11/12 的日志里有四条被记成绿色的读数其实什么都没证明，共同点只有一个——退出码被当成了全部断言：`pnpm --filter @aitools/renderer-svelte test` 因该包没有 `test` 脚本而 exit 0 且零字节；`npx --no-install tsc --noEmit` 解析到 npm 的占位程序（今天再跑仍是 exit 0 + 704 字节横幅）；插件审计只找 `aitools.manifest.json`，于是 11 个夹具只开了 8 个（3 个只有 legacy `plugin.json`）；渲染器计数 grep 的是本机 reporter 从不打印的 `^# tests`，实测该模式匹配 **0** 行。四条都在 [历史假绿取证](../progress/evidence/2026-12-09-13-historical-false-greens.txt) 里原样复现，并已转成 `scripts/aitools-gate.sh --selftest` 的场景（各场景带 `models:` 注释）。同一节点还纠正了两条"文里说了、文件里没有"的记录：SPEC-009 的 `Version:` 在 `407118a` 仍是 1.4.0（节点 12 的提交说明与报告都声称已升 1.5.0），以及门禁脚本自己的第一次全量运行把 `cargo test --test mcp_conformance` 的 101 失败显示成了 `exit=0 PASS`——原因写在 [节点 13 红日志](../progress/evidence/2026-12-09-13-gate-red.txt) R3 段。§7 现已改为以脚本为复跑方式。
 
 ## 6. `blocked` 半区与解阻条件
 
@@ -317,6 +320,50 @@ aitools mcp serve --transport stdio
 
 ## 7. 复跑方式
 
+从节点 13 起，本节是**一条命令**：`bash scripts/aitools-gate.sh`。清单里写过的每个"期望读数"都在脚本里有对应的断言；此前的手工命令链保留在 §7.3，只用于单个目标排障，不再是复跑方式本身。
+
+改动原因写在 [SPEC-009-R8](../specs/SPEC-009-cli-mcp-skills-and-dsh.md)：节点 10/11/12 的日志里有四条被记成"绿色"的读数其实什么都没证明——`pnpm --filter @aitools/renderer-svelte test` 因为这个包没有 `test` 脚本而 exit 0 且零字节；`npx --no-install tsc` 解析到 npm 的占位程序；插件审计的 glob 只覆盖 11 个夹具里的 8 个；渲染器用例计数用了本机 reporter 根本不打印的 `^# tests` 前缀。四条的共同点只有一个：**退出码被当成了全部断言**。
+
+### 7.1 门禁脚本
+
+| 用法 | 作用 |
+| :--- | :--- |
+| `bash scripts/aitools-gate.sh` | 跑全部 16 步，逐步打印 `RESULT <id> PASS\|FAIL …`，退出码 = 失败步数 |
+| `bash scripts/aitools-gate.sh --list` | 只列步骤 id，不执行 |
+| `bash scripts/aitools-gate.sh --only mcp` | 按 id 子串选子集（其余步打 `SKIP filtered`） |
+| `bash scripts/aitools-gate.sh --selftest` | SPEC-009-R8 规则 3：验证脚本自身，不需要工具链 |
+| `bash scripts/aitools-gate.sh --log-dir <dir>` | 每步原始输出落盘到 `<dir>/<step>.log`；默认 `target/gate/<时间戳>/` |
+
+脚本对跟踪文件只读、不联网、不安装任何东西，也不会解除任何 `blocked` 项。
+
+16 个步骤：`fmt`、`clippy`、`rustdoc`、`cli_tests`、`workspace_tests`、`mcp_targets`、`renderer`、`svelte_check`、`build`、`sdk_typecheck`、`replay`、`audit`、`checklist_recount`、`links`、`provenance`、`bench`。
+
+三条反假绿规则，逐条落在原语里：
+
+1. **读数或失败。** 每步必须声明至少一个能被日志实际解析出的整数读数，且至少一个断言证明"做了正数量的事"（`ge 1` 之类）。只写 `exit == 0` 或"0 个错误"的步骤会得到 `no_reading` / `no_assertions` / `no_positive_evidence`——第 4 条历史假绿就是这一条抓住的。循环形态的步骤同样受这条约束：每条命令都要过 `gate_run`，`RESULT` 行的 `runs=N`/`bytes=` 必须反映实际执行过的命令数，不能出现"6 条 cargo 调用却记 `runs=0`"的失真台账（节点 13 的 `replay`/`audit` 初版就是这样，已修并回填绿日志 G2/G3）。
+2. **依赖预检。** 跑之前先确认要用的东西真的在：`gate_require_package_script` 读 `package.json` 的 `scripts`（缺 → `missing_package_script`，抓第 1 条），`gate_require_real_binary` 先 `command -v` 再读版本号并扫占位程序横幅（缺 → `missing_binary`，占位 → `placeholder_binary`，抓第 2 条），`gate_discover` 要求声明数与发现数相等（0 个 → `empty_discovery`，不等 → `discovery_mismatch`，抓第 3 条）。
+3. **脚本自证。** `--selftest` 把 19 个场景各跑两遍：一遍用真实原语，一遍用"退出码即断言"的历史实践模型。严格侧必须逐场景给出预期判定与理由，宽松侧必须在至少 5 个场景上给出**错误**判定——否则这些场景什么也没证明。节点 13 实测 `strict_correct=19 scenarios=19`、`naive_misverdicts=12 failing_cases=13`（唯一一致的是命令确实失败那一例）。
+
+期望读数（节点 13 实测，逐步骤；数字变了要改脚本，不是改清单口径）：
+
+| 步骤 | 关键读数 |
+| :--- | :--- |
+| `cli_tests` | `passed=169 failed=0 ignored=0 summaries=20 r3e_ok=10` |
+| `workspace_tests` | `passed=546 failed=0 ignored=0 summaries=59` |
+| `mcp_targets` | `runs=4`；`passed_client_conformance=6`、`passed_protocol=19`、`passed_execution=5`、`passed_lib=37`，各自 `failed=0` 且 `summaries=1` |
+| `renderer` | `has_test_script=0`（不变量：该包至今没有 `test` 脚本）、`tests=80 fails=0` |
+| `svelte_check` | `summary_lines=1 errors=0 warnings=0` |
+| `sdk_typecheck` | `tsc_version_major=5 ts_errors=0 placeholders=0` |
+| `replay` / `audit` | `runs=6 discovered=6 replay_ok=6 replay_fail=0` / `runs=11 discovered=11 audit_ok=11 audit_fail=0`（循环步骤也必须逐命令记账，`runs` 与 `bytes` 是命令真跑过的证据） |
+| `checklist_recount` | `items=46 automated=32 source_only=5 blocked=9 unique=46`，即 §2 的 46 项 = 8 + 15 + 11 + 6 + 6 |
+| `links` | `links_checked` ≥ 100 且 `broken=0`（节点 13 终态 `links_checked=156 broken=0`；下限而非定值，文档只会长） |
+| `fmt` / `provenance` | `diff_lines=0` / `ws_lines=0 tags_on_head=0 total_tags=2` |
+| `bench` | `search_p50_us` ≤ 5000、`lmdb_p50_us` ≤ 300、`*_p99_us` ≤ 5000（预算取自 bench 自己打印的那两行，脚本里没有第二个"budget exceeded"字符串可 grep） |
+
+变异矩阵：注入点与逐条结果见 [节点 13 门禁变异日志](../progress/evidence/2026-12-09-13-gate-mutations.txt)——11 条原语级注入（各自松掉一条规则）+ 6 条步骤级注入（改动期望数字或目标名），17/17 都被捕获；其中 `S5` 把 `--test mcp_conformance` 这个错目标名放回去，步骤立刻 `reason=command_failed`，正是脚本第一次跑时抓到的东西。R3c/R3e 的注入复跑方式仍见 [R3c 变异日志](../progress/evidence/2026-12-09-10-r3c-mutations.txt) 与 [R3e 变异日志](../progress/evidence/2026-12-09-12-r3e-mutations.txt) 表头。`--no-fail-fast` 在 cargo 步骤里是必需的，否则第一个失败目标就停止、致死数会被低估。
+
+### 7.2 手工命令链（单目标排障）
+
 ```bash
 # 全部 6 个外部客户端形态用例（真实子进程，锁步）
 cargo test --offline -p aitools-cli --test mcp_client_conformance
@@ -330,9 +377,9 @@ cargo test --offline -p aitools-cli --lib r3e
 cargo test --offline -p aitools-cli --test mcp_protocol --test mcp_client_conformance r3e
 ```
 
-期望读数：conformance `6 passed / 0 failed`；lib `37`、mcp_protocol `19`、mcp_execution `5`；CLI crate 合计 **169**（节点 9 为 148、节点 10 为 153、节点 11 为 159）。变异矩阵的复跑方式与逐条注入点见 [R3c 变异日志](../progress/evidence/2026-12-09-10-r3c-mutations.txt) 与 [R3e 变异日志](../progress/evidence/2026-12-09-12-r3e-mutations.txt) 表头；`--no-fail-fast` 是必需的，否则 cargo 在第一个失败目标就停止、致死数会被低估。
+期望读数：conformance `6 passed / 0 failed`；lib `37`、mcp_protocol `19`、mcp_execution `5`；CLI crate 合计 **169**（节点 9 为 148、节点 10 为 153、节点 11 为 159）。这四条命令的**目标名必须照抄**——`--test mcp_conformance` 会被 cargo 拒绝（`no test target named`），而若脚本只看步骤最后一条命令的退出码，这个失败就会被后面那条成功的命令盖掉（节点 13 的 `RESULT mcp_targets exit=0 … reason=reading_below_minimum` 就是这么来的）。
 
-手工冒烟（不依赖测试夹具）：
+### 7.3 手工冒烟（不依赖测试夹具）
 
 ```bash
 printf '%s\n' \

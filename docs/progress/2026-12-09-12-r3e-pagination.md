@@ -2,7 +2,7 @@
 
 - **仓库 / 分支：** `/Users/harris/Desktop/aitools` · `codex/compat-gaps` · 基线提交 `dc44cba`（节点 11）
 - **对应任务：** [06 渐进式发现](../design/agent-native-execution-issues/06-progressive-discovery.md) 的 **06a** 切片（发现 / 分页合同）。06b（"描述变了就让旧批准失效"）继续阻塞在收据工作之后。
-- **规格：** [SPEC-009-R3e](../specs/SPEC-009-cli-mcp-skills-and-dsh.md)（版本 1.4.0 → 1.5.0）
+- **规格：** [SPEC-009-R3e](../specs/SPEC-009-cli-mcp-skills-and-dsh.md)。节点 13 纠正：本行原先写"版本 1.4.0 → 1.5.0"，但 `407118a` 里 `SPEC-009` 的 `Version:` 行仍是 **1.4.0**——那次提交只加了 §5 变更记录与条款，版本号从未落到文件；节点 13 直接把规格推到 1.6.0 并在此留下纠正痕迹，而不是回溯伪造一个 1.5.0。
 - **本轮范围：** 只改 `crates/aitools-cli/src/mcp.rs`（分页、目录指纹、游标校验、modern 结果的缓存语义），扩充既有的 `crates/aitools-cli/tests/mcp_protocol.rs`（4 个用例）与 `crates/aitools-cli/tests/mcp_client_conformance.rs`（1 个真实子进程用例），以及规格 / 清单 / 索引文档。**没有**实现 `notifications/tools/list_changed`，**没有**把 `descriptorVersion` 放上线面，没有新增工具，没有安装任何第三方 MCP 客户端，没有触碰真实用户配置或 TCC。
 
 ## 1. 结论

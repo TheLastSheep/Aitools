@@ -1,0 +1,27 @@
+# SPEC-009-R8 — the four recorded false greens, reproduced read-only on today's tree
+captured_utc=2026-12-09T13:34:42Z  head=407118a  branch=codex/compat-gaps
+purpose: node 13 exists because these four readings were reported as green in the node 10/11/12 logs.
+         each one is transcribed into a scripts/aitools-gate-selftest.sh scenario, marked 'models:'.
+
+## [1] exit 0 with nothing read (models sc_silent_zero_exit, sc_missing_package_script)
+$ pnpm --filter @aitools/renderer-svelte test
+exit=0 stdout+stderr_bytes=0
+
+## [2] a resolved binary that is not the compiler (models sc_placeholder_binary)
+$ cd packages/aitools-sdk && npx --no-install tsc --noEmit
+exit=0 bytes=704
+banner=This is not the tsc command you are looking for
+resolved_real_tsc=Version 5.9.3
+
+## [3] discovery narrower than the fixtures (models sc_discovery_mismatch, sc_empty_discovery)
+dirs_total=11 with_aitools.manifest.json=8 legacy_plugin.json_only=3
+the node 12 audit loop tested only aitools.manifest.json, so it printed "audit_fail=0" after opening 8 of 11 fixtures.
+the gate step now declares EXPECT_PLUGIN_DIRS=11 and accepts either shape; mutation S3 (11 -> 8) makes it red.
+
+## [4] a grep that matches no line on this reporter (models sc_no_positive_minimum)
+$ cd packages/renderer-svelte && node --test tests/*.test.ts | grep -c "^# tests"
+matches=0
+$ ... | grep -c "^ℹ tests"
+matches=1
+a step that asserts only "0 failures" from a pattern that matched nothing is a pass over nothing;
+the gate requires at least one assertion proving a positive amount of work.

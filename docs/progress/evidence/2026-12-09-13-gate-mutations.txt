@@ -1,0 +1,295 @@
+# SPEC-009-R8 — mutation matrix (node 13, 2026-12-09)
+
+Runner: /tmp/n13-mutate.py (full source at the end of this file). Two phases:
+  phase 1  neuters ONE enforcement rule in a copy of scripts/aitools-gate.sh and re-runs
+           scripts/aitools-gate-selftest.sh against the copy through the GATE_SCRIPT seam.
+           Detected = at least one named scenario changes verdict or reason.
+  phase 2  changes ONE number or target name used by the real repository steps, keeps
+           GATE_REPO_ROOT/cwd on the real checkout, and runs `--only <step>`.
+           Detected = that step turns FAIL with the named reason.
+Every anchor must appear an exact number of times (2 for A, which lives in two readers) or the
+mutation is reported NOT_APPLIED rather than silently skipped. scripts/aitools-gate.sh is never
+written to; baseline and final sha256 are printed by the run.
+
+Why phase 2 exists: the four historical false greens were steps whose *expectations* were wrong or
+whose reading source was empty, not rules that were missing. A harness whose numbers cannot be
+shifted by changing the numbers is not reading anything.
+
+# SPEC-009-R8 mutation proof — gate harness (scripts/aitools-gate.sh)
+bash=GNU bash, version 3.2.57(1)-release (arm64-apple-darwin24)
+source=/Users/harris/Desktop/aitools/scripts/aitools-gate.sh sha256=d0910cfca02cf0c2db637a173aee299739f56e9a055517c77ee7e6d78be50c48
+mutant_copies=/var/folders/rn/z78tpz1169d2bsdtlhs1v5br0000gn/T/aitools-gate-mutation.y6rb8uwt (repository file untouched)
+
+
+Re-run note (same day): the gate library changed after the first mutation pass — `step_replay` and
+`step_audit` had counted their cargo invocations inline (`>/dev/null 2>&1`) so their RESULT line read
+`exit=na runs=0 bytes=0` while 6 and 11 commands had actually run. They now go through `gate_run`, so
+the record states what executed. The library hash below is the committed one; the first pass ran
+against `d0910cfca02cf0c2…`, which is no longer what lands.
+
+The driver had one defect of its own, fixed before this run: `source_sha_unchanged` compared
+`sha(SRC)` with `sha(realpath(SRC))` — the same file, so it printed True no matter what. It now
+compares against `sha_before`, captured before any mutant copy was made.
+
+# SPEC-009-R8 mutation proof — gate harness (scripts/aitools-gate.sh)
+bash=GNU bash, version 3.2.57(1)-release (arm64-apple-darwin24)
+source=/Users/harris/Desktop/aitools/scripts/aitools-gate.sh sha256=f7dd130712f16e1dd3ec2935548b4af30bfa768b6723d8a508de17e6ec79978c
+mutant_copies=/var/folders/rn/z78tpz1169d2bsdtlhs1v5br0000gn/T/aitools-gate-mutation.uj2b4fxj (repository file untouched)
+
+## phase 1 — enforcement rules (selftest differential)
+MUTATION A_no_reading_rule DETECTED
+  rule_neutered: gate_reading/_since_mark: an unextractable pattern becomes a reading of 0
+  expected:      silent_zero_exit + sum_over_log lose their reason
+  strict_correct=18 strict_wrong=1 scenarios=19 | naive_misverdicts=12 failing_cases=13 | SELFTEST=FAIL reason=strict_verdicts_wrong missing_assertions=- | selftest_exit=1
+  wrong_cases=silent_zero_exit
+
+MUTATION B_positive_rule DETECTED
+  rule_neutered: gate_close: drop 'some assertion proved a positive amount of work'
+  expected:      no_positive_minimum flips to PASS
+  strict_correct=18 strict_wrong=1 scenarios=19 | naive_misverdicts=12 failing_cases=13 | SELFTEST=FAIL reason=strict_verdicts_wrong missing_assertions=- | selftest_exit=1
+  wrong_cases=no_positive_minimum
+
+MUTATION C_no_assertions_rule DETECTED
+  rule_neutered: gate_close: drop the no_assertions rule
+  expected:      no_assertions flips to PASS
+  strict_correct=18 strict_wrong=1 scenarios=19 | naive_misverdicts=12 failing_cases=13 | SELFTEST=FAIL reason=strict_verdicts_wrong missing_assertions=- | selftest_exit=1
+  wrong_cases=no_assertions
+
+MUTATION D_package_precheck DETECTED
+  rule_neutered: gate_require_package_script: never inspect the manifest
+  expected:      missing_package_script flips to PASS
+  strict_correct=17 strict_wrong=2 scenarios=19 | naive_misverdicts=12 failing_cases=13 | SELFTEST=FAIL reason=strict_verdicts_wrong missing_assertions=- | selftest_exit=1
+  wrong_cases=missing_package_script,present_package_script
+
+MUTATION E_missing_binary_reason DETECTED
+  rule_neutered: gate_require_real_binary: do not separate an absent binary from a fake one
+  expected:      missing_binary reason flips
+  strict_correct=18 strict_wrong=1 scenarios=19 | naive_misverdicts=12 failing_cases=13 | SELFTEST=FAIL reason=strict_verdicts_wrong missing_assertions=- | selftest_exit=1
+  wrong_cases=missing_binary
+
+MUTATION F_binary_checks_off DETECTED
+  rule_neutered: gate_require_real_binary: return before resolving anything
+  expected:      placeholder_binary and missing_binary flip
+  strict_correct=17 strict_wrong=2 scenarios=19 | naive_misverdicts=12 failing_cases=13 | SELFTEST=FAIL reason=strict_verdicts_wrong missing_assertions=- | selftest_exit=1
+  wrong_cases=placeholder_binary,missing_binary
+
+MUTATION G_discovery_count_rule DETECTED
+  rule_neutered: gate_discover: accept whatever was discovered
+  expected:      discovery_mismatch flips to PASS
+  strict_correct=18 strict_wrong=1 scenarios=19 | naive_misverdicts=12 failing_cases=13 | SELFTEST=FAIL reason=strict_verdicts_wrong missing_assertions=- | selftest_exit=1
+  wrong_cases=discovery_mismatch
+
+MUTATION H_discovery_empty_rule DETECTED
+  rule_neutered: gate_discover: collapse the zero-item case into the count mismatch
+  expected:      empty_discovery / count_zero_discovery reasons flip
+  strict_correct=17 strict_wrong=2 scenarios=19 | naive_misverdicts=12 failing_cases=13 | SELFTEST=FAIL reason=strict_verdicts_wrong missing_assertions=- | selftest_exit=1
+  wrong_cases=empty_discovery,count_zero_discovery
+
+MUTATION I_exit_rule DETECTED
+  rule_neutered: gate_expect_exit0: stop recording that the command had to succeed
+  expected:      failing_command + loop_masks_failure reasons flip
+  strict_correct=17 strict_wrong=2 scenarios=19 | naive_misverdicts=12 failing_cases=13 | SELFTEST=FAIL reason=strict_verdicts_wrong missing_assertions=- | selftest_exit=1
+  wrong_cases=failing_command,loop_masks_failure
+
+MUTATION J_mark_scoping_off DETECTED
+  rule_neutered: gate_reading_since_mark: read the whole step log instead of this command's slice
+  expected:      sum_over_log flips to PASS
+  strict_correct=18 strict_wrong=1 scenarios=19 | naive_misverdicts=12 failing_cases=13 | SELFTEST=FAIL reason=strict_verdicts_wrong missing_assertions=- | selftest_exit=1
+  wrong_cases=sum_over_log
+
+MUTATION K_exit_accumulation_off DETECTED
+  rule_neutered: gate_close: check only the last command's exit status again
+  expected:      loop_masks_failure flips to PASS
+  strict_correct=18 strict_wrong=1 scenarios=19 | naive_misverdicts=12 failing_cases=13 | SELFTEST=FAIL reason=strict_verdicts_wrong missing_assertions=- | selftest_exit=1
+  wrong_cases=loop_masks_failure
+
+phase1 detected=11 missed=0
+
+## phase 2 — real steps must react to real numbers
+MUTATION S1_renderer_floor DETECTED
+  changed: EXPECT_RENDERER_TESTS=80 -> EXPECT_RENDERER_TESTS=81   step=renderer
+  want_reason=reading_below_minimum got_reason=reading_below_minimum
+  RESULT renderer FAIL exit=0 runs=2 bytes=7198 node_version_major=24 has_test_script=0 tests=80 fails=0 reason=reading_below_minimum
+
+MUTATION S2_checklist_count DETECTED
+  changed: EXPECT_CHECKLIST_ITEMS=46 -> EXPECT_CHECKLIST_ITEMS=47   step=checklist_recount
+  want_reason=reading_mismatch got_reason=reading_mismatch
+  RESULT checklist_recount FAIL exit=0 runs=1 bytes=56 items=46 automated=32 source_only=5 blocked=9 unique=46 reason=reading_mismatch
+
+MUTATION S3_plugin_dirs_8 DETECTED
+  changed: EXPECT_PLUGIN_DIRS=11 -> EXPECT_PLUGIN_DIRS=8   step=audit
+  want_reason=discovery_mismatch got_reason=discovery_mismatch
+  RESULT audit FAIL exit=0 runs=11 bytes=8891 audit_ok=11 audit_fail=0 reason=discovery_mismatch
+
+MUTATION S4_traces_7 DETECTED
+  changed: EXPECT_TRACES=6 -> EXPECT_TRACES=7   step=replay
+  want_reason=discovery_mismatch got_reason=discovery_mismatch
+  RESULT replay FAIL exit=0 runs=6 bytes=4344 replay_ok=6 replay_fail=0 reason=discovery_mismatch
+
+MUTATION S5_wrong_target_name DETECTED
+  changed: MCP_TARGETS="client_conformance protocol execution lib" -> MCP_TARGETS="conformance protocol execution lib"   step=mcp_targets
+  want_reason=command_failed got_reason=command_failed
+  RESULT mcp_targets FAIL exit=0 runs=4 bytes=9501 discovered=4 passed_conformance=0 failed_conformance=0 summaries_conformance=0 passed_protocol=19 failed_protocol=0 summaries_protocol=1 passed_execution=5 failed_execution=0 summaries_execution=1 passed_lib=37 failed_lib=0 summaries_lib=1 reason=command_failed
+
+MUTATION S6_unscoped_bench DETECTED
+  changed: gate_reading lmdb_p50_us 'LMDB get_doc: +P50=([0-9]+)us' -> gate_reading lmdb_p50_us 'P50=([0-9]+)us'   step=bench
+  want_reason=reading_above_maximum got_reason=reading_above_maximum
+  RESULT bench FAIL exit=0 runs=1 bytes=1189 cargo_version_major=1 search_p50_us=960 search_p99_us=1745 lmdb_p50_us=960 lmdb_p99_us=1 reason=reading_above_maximum
+
+phase2 detected=6 missed=0
+
+# NOTE: the first draft compared the file to itself through realpath(), which is true whatever happened and therefore asserted nothing. The claim below is: unchanged from the hash taken before any mutant ran (mutant() writes copies into a tempdir only).
+source_sha_unchanged=True baseline=f7dd130712f16e1d
+sha_after=f7dd130712f16e1dd3ec2935548b4af30bfa768b6723d8a508de17e6ec79978c
+
+## runner source (verbatim copy of /tmp/n13-mutate.py)
+
+#!/usr/bin/env python3
+"""SPEC-009-R8 node 13 — mutation proof for scripts/aitools-gate.sh.
+
+Phase 1 neuters one enforcement rule in a copy of the library and re-runs the selftest against it
+(GATE_SCRIPT is an overridable seam). Each mutation must make at least one named scenario report a
+different verdict or a different reason; a mutation that changes nothing means that rule asserts
+nothing.
+
+Phase 2 mutates one *expectation or target name* used by the real repository steps and runs only that
+step (GATE_REPO_ROOT and cwd stay on the real checkout). Each must turn that step red, which proves
+the steps read live data instead of restating the expectation.
+
+Nothing in the repository is written; scripts/aitools-gate.sh is never modified.
+"""
+import subprocess, sys, os, tempfile, re
+
+REPO = "/Users/harris/Desktop/aitools"
+SRC = os.path.join(REPO, "scripts/aitools-gate.sh")
+SELFTEST = os.path.join(REPO, "scripts/aitools-gate-selftest.sh")
+original = open(SRC, encoding="utf-8").read()
+work = tempfile.mkdtemp(prefix="aitools-gate-mutation.")
+
+
+def sha(path):
+    return subprocess.run(["shasum", "-a", "256", path], capture_output=True, text=True).stdout.split()[0]
+
+
+def mutant(mid, old, new, want_count=1):
+    n = original.count(old)
+    if n != want_count:
+        return None, "anchor_count=%d want=%d" % (n, want_count)
+    path = os.path.join(work, "gate-%s.sh" % mid)
+    open(path, "w", encoding="utf-8").write(original.replace(old, new))
+    return path, None
+
+
+print("# SPEC-009-R8 mutation proof — gate harness (scripts/aitools-gate.sh)")
+print("bash=%s" % subprocess.run(["bash", "--version"], capture_output=True, text=True).stdout.splitlines()[0])
+sha_before = sha(SRC)
+print("source=%s sha256=%s" % (SRC, sha_before))
+print("mutant_copies=%s (repository file untouched)\n" % work)
+
+# ---------------------------------------------------------------- phase 1
+RULE_MUTATIONS = [
+    ("A_no_reading_rule", "gate_reading/_since_mark: an unextractable pattern becomes a reading of 0",
+     'GATE_PROBLEMS="$GATE_PROBLEMS no_reading"; GATE_ASSERTS=$((GATE_ASSERTS + 1)); return 0 ;;',
+     'gate_set_reading "$key" 0; return 0 ;;', 2,
+     "silent_zero_exit + sum_over_log lose their reason"),
+    ("B_positive_rule", "gate_close: drop 'some assertion proved a positive amount of work'",
+     'if [ -z "$GATE_PROBLEMS" ] && [ "$GATE_POSITIVE" -ne 1 ]; then',
+     'if [ -z "$GATE_PROBLEMS" ] && [ 0 -eq 1 ]; then', 1,
+     "no_positive_minimum flips to PASS"),
+    ("C_no_assertions_rule", "gate_close: drop the no_assertions rule",
+     'if [ "$GATE_ASSERTS" -eq 0 ]; then', 'if [ 0 -eq 1 ]; then', 1,
+     "no_assertions flips to PASS"),
+    ("D_package_precheck", "gate_require_package_script: never inspect the manifest",
+     '  GATE_ASSERTS=$((GATE_ASSERTS + 1))\n  if [ ! -f "$1/package.json" ]; then',
+     '  GATE_ASSERTS=$((GATE_ASSERTS + 1))\n  if [ 1 -eq 1 ]; then', 1,
+     "missing_package_script flips to PASS"),
+    ("E_missing_binary_reason", "gate_require_real_binary: do not separate an absent binary from a fake one",
+     'GATE_PROBLEMS="$GATE_PROBLEMS missing_binary"; return 0', 'GATE_ASSERTS=$((GATE_ASSERTS))', 1,
+     "missing_binary reason flips"),
+    ("F_binary_checks_off", "gate_require_real_binary: return before resolving anything",
+     'gate_require_real_binary() { # <binary-name>\n  [ "$GATE_MODEL" = naive ] && return 0',
+     'gate_require_real_binary() { # <binary-name>\n  return 0', 1,
+     "placeholder_binary and missing_binary flip"),
+    ("G_discovery_count_rule", "gate_discover: accept whatever was discovered",
+     'if [ "$#" -ne "$want" ]; then', 'if [ 0 -eq 1 ]; then', 1,
+     "discovery_mismatch flips to PASS"),
+    ("H_discovery_empty_rule", "gate_discover: collapse the zero-item case into the count mismatch",
+     'if [ "$#" -eq 0 ]; then', 'if [ 0 -eq 1 ]; then', 1,
+     "empty_discovery / count_zero_discovery reasons flip"),
+    ("I_exit_rule", "gate_expect_exit0: stop recording that the command had to succeed",
+     '  GATE_WANT_EXIT0=1\n  GATE_ASSERTS=$((GATE_ASSERTS + 1))', '  GATE_ASSERTS=$((GATE_ASSERTS + 1))', 1,
+     "failing_command + loop_masks_failure reasons flip"),
+    ("J_mark_scoping_off", "gate_reading_since_mark: read the whole step log instead of this command's slice",
+     '    val=$(tail -n "+$((GATE_MARK + 1))" "$GATE_STEP_LOG" 2>/dev/null \\\n          | sed -n -E "$(gate_sed_expr "$2")" 2>/dev/null | head -1)',
+     '    val=$(sed -n -E "$(gate_sed_expr "$2")" "$GATE_STEP_LOG" 2>/dev/null | head -1)', 1,
+     "sum_over_log flips to PASS"),
+    ("K_exit_accumulation_off", "gate_close: check only the last command's exit status again",
+     '    for e in $GATE_EXITS; do\n      if [ "$e" -ne 0 ]; then GATE_PROBLEMS="command_failed $GATE_PROBLEMS"; break; fi\n    done',
+     '    if [ "${GATE_EXIT:-0}" -ne 0 ]; then GATE_PROBLEMS="command_failed $GATE_PROBLEMS"; fi', 1,
+     "loop_masks_failure flips to PASS"),
+]
+
+print("## phase 1 — enforcement rules (selftest differential)")
+p1_ok = p1_bad = 0
+for mid, desc, old, new, cnt, expect in RULE_MUTATIONS:
+    path, err = mutant(mid, old, new, cnt)
+    if err:
+        print("MUTATION %s NOT_APPLIED %s\n" % (mid, err)); p1_bad += 1; continue
+    env = dict(os.environ, GATE_SCRIPT=path)
+    p = subprocess.run(["bash", SELFTEST], capture_output=True, text=True, env=env, cwd=REPO)
+    out = p.stdout
+    wrong = [l.split()[1] for l in out.splitlines() if l.startswith("CASE ") and " WRONG " in l]
+    strict = next((l for l in out.splitlines() if l.startswith("strict_correct=")), "?")
+    naive = next((l for l in out.splitlines() if l.startswith("naive_misverdicts=")), "?")
+    verdict = next((l for l in out.splitlines() if l.startswith("SELFTEST=")), "?")
+    caught = bool(wrong)
+    print("MUTATION %s %s" % (mid, "DETECTED" if caught else "MISSED"))
+    print("  rule_neutered: %s" % desc)
+    print("  expected:      %s" % expect)
+    print("  %s | %s | %s | selftest_exit=%d" % (strict, naive, verdict, p.returncode))
+    print("  wrong_cases=%s\n" % (",".join(wrong) if wrong else "<none>"))
+    if caught: p1_ok += 1
+    else: p1_bad += 1
+print("phase1 detected=%d missed=%d\n" % (p1_ok, p1_bad))
+
+# ---------------------------------------------------------------- phase 2
+STEP_MUTATIONS = [
+    ("S1_renderer_floor", "renderer", "EXPECT_RENDERER_TESTS=80", "EXPECT_RENDERER_TESTS=81",
+     "reading_below_minimum"),
+    ("S2_checklist_count", "checklist_recount", "EXPECT_CHECKLIST_ITEMS=46", "EXPECT_CHECKLIST_ITEMS=47",
+     "reading_mismatch"),
+    ("S3_plugin_dirs_8", "audit", "EXPECT_PLUGIN_DIRS=11", "EXPECT_PLUGIN_DIRS=8",
+     "discovery_mismatch"),
+    ("S4_traces_7", "replay", "EXPECT_TRACES=6", "EXPECT_TRACES=7",
+     "discovery_mismatch"),
+    ("S5_wrong_target_name", "mcp_targets", 'MCP_TARGETS="client_conformance protocol execution lib"',
+     'MCP_TARGETS="conformance protocol execution lib"', "command_failed"),
+    ("S6_unscoped_bench", "bench", "gate_reading lmdb_p50_us 'LMDB get_doc: +P50=([0-9]+)us'",
+     "gate_reading lmdb_p50_us 'P50=([0-9]+)us'", "reading_above_maximum"),
+]
+
+print("## phase 2 — real steps must react to real numbers")
+p2_ok = p2_bad = 0
+for mid, step, old, new, want_reason in STEP_MUTATIONS:
+    path, err = mutant(mid, old, new, 1)
+    if err:
+        print("MUTATION %s NOT_APPLIED %s\n" % (mid, err)); p2_bad += 1; continue
+    env = dict(os.environ, GATE_REPO_ROOT=REPO, GATE_MODEL="strict")
+    p = subprocess.run(["bash", path, "--only", step, "--log-dir", os.path.join(work, "logs")],
+                       capture_output=True, text=True, env=env, cwd=REPO)
+    line = next((l for l in p.stdout.splitlines() if l.startswith("RESULT %s " % step)), "<no result line>")
+    reason = ""
+    m = re.search(r"reason=([a-z_]+)", line)
+    if m: reason = m.group(1)
+    ok = line.startswith("RESULT %s FAIL" % step) and (not want_reason or reason == want_reason)
+    print("MUTATION %s %s" % (mid, "DETECTED" if ok else "MISSED"))
+    print("  changed: %s -> %s   step=%s" % (old, new, step))
+    print("  want_reason=%s got_reason=%s" % (want_reason, reason or "-"))
+    print("  %s\n" % line)
+    if ok: p2_ok += 1
+    else: p2_bad += 1
+print("phase2 detected=%d missed=%d" % (p2_ok, p2_bad))
+print("\n# NOTE: the first draft compared the file to itself through realpath(), which is true whatever happened and therefore asserted nothing. The claim below is: unchanged from the hash taken before any mutant ran (mutant() writes copies into a tempdir only).")
+print("source_sha_unchanged=%s baseline=%s" % (sha(SRC) == sha_before, sha_before[:16]))
+print("sha_after=%s" % sha(SRC))
+sys.exit(1 if (p1_bad or p2_bad) else 0)

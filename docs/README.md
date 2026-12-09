@@ -26,5 +26,6 @@
 - [10：SPEC-009-R3c 外部 Agent 验收清单落地](progress/2026-12-09-10-r3c-acceptance.md)
 - [11：SPEC-009-R3d `--transport` 在解析期拒绝非 stdio](progress/2026-12-09-11-r3d-transport-refusal.md)
 - [12：SPEC-009-R3e `tools/list` 分页、确定排序与游标过期（任务 06 的 06a）](progress/2026-12-09-12-r3e-pagination.md)
+- [13：SPEC-009-R8 验收清单 §7 的可执行门禁与门禁自身验证（任务 05 验收面）](progress/2026-12-09-13-gate-script.md)
 
 “已实现”“自动化已验证”“原生已验证”“用户接受”不互相替代。历史失败记录保留，后续修复用新节点链接说明，不改写旧数据。
