@@ -1,6 +1,7 @@
 # SPEC-013: Bidirectional MCP Gateway, Runtime Skill Injection & DSH Workbench
 
 - **Status:** Active
+- **Progress:** [2026-12-08 stage summary](../progress/2026-12-08-00-stage-summary.md)
 - **Version:** 1.1.0
 - **Owner Crates / Packages:** `crates/aitools-cli`, `crates/aitools-ai`, `crates/tauri-plugin-aitools`, `packages/renderer-svelte`
 
@@ -18,9 +19,10 @@
 - **SPEC-013-R4 (Deterministic Fault Injector):** `FaultInjectionConfig` MUST allow DSH to deterministically inject LMDB `_rev` conflicts, synthetic IPC latency, permission denials, Wasm fuel exhaustion, and LLM stream interruptions without affecting production when disabled.
 - **SPEC-013-R5 (Golden `.ztrace` Recording & CI Assertion):** `.ztrace` recordings MUST replay deterministically via `aitools harness replay <file.ztrace> --assert-no-anomalies`, exiting non-zero on behavioral or latency regressions.
 
-## 4. Implementation & Verification Status (Updated 2026-11-16)
+## 4. Implementation & Verification Status (Reviewed 2026-12-08)
 
-- **Status:** Implemented and verified (including golden `.ztrace` suite and CI gate):
+- **Review correction (2026-12-08):** The earlier blanket “implemented and verified” statement was too broad. R1 has a narrow stdio adapter; Streamable HTTP and the listed resources are not implemented. R2 has configuration parsing and registration, not a real external connection lifecycle or verified 10-second timeout. The historical tests below verify those smaller surfaces only. The executable stdio subset is now specified separately by SPEC-009-R3a; it does not close R1/R2.
+- **Historical component evidence (not full clause acceptance):**
   - `SPEC-013-R1`: `handle_mcp_request` (`crates/aitools-cli/src/lib.rs`) — verified by `spec_009_r3_mcp_server_lists_and_enforces_hitl`.
   - `SPEC-013-R2`: `McpServersFile` & `register_mcp_tools` (`crates/aitools-ai/src/mcp_client.rs`) — verified by `spec_013_r1_parses_mcp_servers_json_and_registers_tier2_tools`.
   - `SPEC-013-R3`: `SkillDocument::render_for_system_prompt` — verified by `spec_009_r5_parses_skill_md_and_caps_at_4000_tokens`.

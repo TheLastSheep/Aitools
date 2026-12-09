@@ -73,6 +73,7 @@ dependencies = [
  "aitools-native",
  "aitools-relay",
  "aitools-telemetry",
+ "aitools-toolkit",
  "base64 0.22.1",
  "brotli",
  "chrono",

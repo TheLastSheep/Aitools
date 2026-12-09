@@ -14,6 +14,7 @@ aitools-core = { path = "../aitools-core" }
 aitools-native = { path = "../aitools-native" }
 aitools-relay = { path = "../aitools-relay" }
 aitools-telemetry = { path = "../aitools-telemetry" }
+aitools-toolkit = { path = "../aitools-toolkit" }
 base64 = "0.22"
 brotli = "=9.1.3"
 flate2 = "=1.1.11"

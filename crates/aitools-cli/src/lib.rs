@@ -1,12 +1,9 @@
 //! `aitools-cli` — Official Developer CLI, MCP server, and DSH `.ztrace` replay (`SPEC-009`).
 
 use std::fs::{self, File};
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use aitools_ai::harness::{canonicalize_json, ErrorObservation};
-use aitools_ai::hitl::{GateDecision, PolicyGuard};
-use aitools_ai::registry::ToolRegistry;
 use aitools_ai::skills::SkillDocument;
 use aitools_core::{classify_plugin_dir, ManifestV2, PluginManifest};
 use aitools_telemetry::{ExportFilter, LogRecord, TelemetryConfig};
@@ -19,8 +16,11 @@ use zip::{DateTime as ZipDateTime, ZipWriter};
 
 pub mod collab_activity;
 pub mod legacy_import;
+mod mcp;
 pub mod offline_migration;
 pub mod relay_serve;
+
+pub use mcp::{handle_mcp_request, serve_mcp_stdio};
 
 const MAX_PLUGIN_BUNDLE_BYTES: u64 = 10 * 1024 * 1024; // 10 MB
 
@@ -328,105 +328,6 @@ pub fn replay_ztrace(path: &Path, assert_no_anomalies: bool) -> Result<TraceRepl
         anomalies,
         errors,
     })
-}
-
-/// Handles a single MCP JSON-RPC 2.0 request for `aitools mcp serve` (`SPEC-009-R3`).
-pub fn handle_mcp_request(
-    registry: &ToolRegistry,
-    guard: &PolicyGuard,
-    req: &Value,
-) -> Option<Value> {
-    let id = req.get("id")?.clone();
-    let method = req.get("method").and_then(Value::as_str).unwrap_or("");
-    let params = req.get("params").cloned().unwrap_or(Value::Null);
-
-    let result = match method {
-        "initialize" => json!({
-            "protocolVersion": "2025-11-25",
-            "serverInfo": { "name": "aitools", "version": env!("CARGO_PKG_VERSION") },
-            "capabilities": { "tools": {} }
-        }),
-        "tools/list" => {
-            let tools: Vec<Value> = registry
-                .select_for_prompt("", "")
-                .into_iter()
-                .map(|t| {
-                    canonicalize_json(&json!({
-                        "name": t.name,
-                        "description": t.description,
-                        "inputSchema": t.input_schema,
-                    }))
-                })
-                .collect();
-            json!({ "tools": tools })
-        }
-        "tools/call" => {
-            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let args = params.get("arguments").cloned().unwrap_or(json!({}));
-            let approved = params
-                .get("approved")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let Some(tool) = registry.get(name) else {
-                let obs = ErrorObservation::from_tool_error(name, "tool not found");
-                return Some(json!({
-                    "jsonrpc": "2.0",
-                    "id": id,
-                    "result": { "isError": true, "structuredContent": obs }
-                }));
-            };
-            match guard.evaluate(name, tool.risk_tier, name, &args, approved) {
-                GateDecision::Allow => json!({
-                    "isError": false,
-                    "content": [{ "type": "text", "text": format!("Executed {name}") }]
-                }),
-                GateDecision::RequireSessionApproval { summary }
-                | GateDecision::RequireExplicitApproval { summary, .. } => {
-                    let obs = ErrorObservation::from_tool_error(
-                        name,
-                        &format!("confirmation required: {summary}"),
-                    );
-                    json!({ "isError": true, "structuredContent": obs })
-                }
-            }
-        }
-        other => {
-            return Some(json!({
-                "jsonrpc": "2.0",
-                "id": id,
-                "error": { "code": -32601, "message": format!("Method not found: {other}") }
-            }));
-        }
-    };
-
-    Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
-}
-
-/// Runs MCP server loop over stdio (`SPEC-009-R3`).
-///
-/// # Errors
-///
-/// Returns [`CliError::Io`] or [`CliError::Json`] if reading stdin, parsing JSON-RPC requests,
-/// or writing stdout responses fails.
-pub fn serve_mcp_stdio() -> Result<()> {
-    let mut registry = ToolRegistry::new();
-    registry.register_builtin_os_defaults();
-    let guard = PolicyGuard::new();
-    let stdin = std::io::stdin();
-    let mut stdout = std::io::stdout();
-
-    for line in BufReader::new(stdin).lines() {
-        let line = line?;
-        if line.trim().is_empty() {
-            continue;
-        }
-        let req: Value = serde_json::from_str(&line)?;
-        if let Some(resp) = handle_mcp_request(&registry, &guard, &req) {
-            writeln!(stdout, "{}", serde_json::to_string(&resp)?)?;
-            stdout.flush()?;
-        }
-    }
-    Ok(())
 }
 
 /// Exports telemetry logs to `.log` or `.zip` (`SPEC-009-R1`, `SPEC-010-R6`).
@@ -861,9 +762,9 @@ mod tests {
 
     #[test]
     fn spec_009_r3_mcp_server_lists_and_enforces_hitl() {
-        let mut registry = ToolRegistry::new();
+        let mut registry = mcp::builtin_registry();
         registry.register_builtin_os_defaults();
-        let guard = PolicyGuard::new();
+        let guard = aitools_ai::hitl::PolicyGuard::new();
 
         let list_resp = handle_mcp_request(
             &registry,
