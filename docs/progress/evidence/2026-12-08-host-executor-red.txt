@@ -1,0 +1,417 @@
+SPEC-016-R6a host executor regression evidence — RED
+Working directory: /Users/harris/Desktop/aitools
+New regression tests against the unchanged host executor and registry.
+Only tests in crates/tauri-plugin-aitools/src/lib.rs changed for this run.
+Shell marker contract test intentionally deferred until after fail-closed implementation.
+No test reads the real clipboard or the user's home directory.
+Command: cargo test --offline -p tauri-plugin-aitools spec_016_r6a_host -- --nocapture
+The following git diffs preserve each attempt's exact test source followed by raw cargo output.
+Attempt 1: harness compilation failed because this crate does not enable tokio macros; no test ran.
+Attempt 2: use the documented equivalent Builder runtime without any Cargo.toml change; host implementation remains unchanged.
+Attempt 2 actual result: 4 tests run, 1 passed, 3 failed (exact registry, unwired false success, missing-directory false success).
+
+diff --git a/crates/tauri-plugin-aitools/src/lib.rs b/crates/tauri-plugin-aitools/src/lib.rs
+index 6c82696..da020a0 100644
+--- a/crates/tauri-plugin-aitools/src/lib.rs
++++ b/crates/tauri-plugin-aitools/src/lib.rs
+@@ -1329,6 +1329,135 @@ mod tests {
+     use base64::Engine as _;
+     use tempfile::TempDir;
+
++    async fn run_host_dispatcher_dag(
++        state: &AitoolsState,
++        tool_name: &str,
++        arguments: Value,
++    ) -> (aitools_ai::Result<HashMap<String, Value>>, Vec<DagEvent>) {
++        let plan = DagPlan {
++            trace_id: "host-executor-fixture".into(),
++            nodes: vec![aitools_ai::planner::DagNode {
++                id: "host-read".into(),
++                tool_name: tool_name.into(),
++                // Exercise the dispatcher even for names absent from the advertised registry.
++                risk_tier: aitools_core::RiskTier::Tier0ReadOnly,
++                arguments,
++                depends_on: vec![],
++            }],
++        };
++        let executor = build_tool_executor(Arc::clone(&state.sessions));
++        let mut events = Vec::new();
++        let result = execute_dag(
++            &plan,
++            Arc::clone(&state.policy_guard),
++            Arc::clone(&state.hitl_broker),
++            |event| events.push(event),
++            Arc::new(move |tool_name, args| executor(tool_name, args)),
++        )
++        .await;
++        (result, events)
++    }
++
++    fn assert_host_node_failed(events: &[DagEvent], error: &aitools_ai::AiError) {
++        assert!(
++            matches!(events, [
++                DagEvent::NodeStarted { node_id, .. },
++                DagEvent::NodeFailed { node_id: failed_id, reason },
++            ] if node_id == "host-read" && failed_id == node_id && reason == &error.to_string()),
++            "expected one NodeFailed and no NodeCompleted, got {events:?}"
++        );
++    }
++
++    #[test]
++    fn spec_016_r6a_host_registry_advertises_exact_supported_tools() {
++        let dir = TempDir::new().unwrap();
++        let state = AitoolsState::open(dir.path(), None, &[]).unwrap();
++        let registry = state.tool_registry.read().unwrap();
++        let tools = registry.select_for_prompt("all host capabilities", "");
++        let names: Vec<_> = tools.iter().map(|tool| tool.name.as_str()).collect();
++        assert_eq!(names, ["os.clipboard.read", "os.files.find"]);
++        assert_eq!(registry.len(), 2, "no unwired tools may be advertised");
++        assert!(tools
++            .iter()
++            .all(|tool| tool.risk_tier == aitools_core::RiskTier::Tier0ReadOnly));
++    }
++
++    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++    async fn spec_016_r6a_host_dispatcher_finds_temp_file_through_dag() {
++        let dir = TempDir::new().unwrap();
++        let root = dir.path().join("files");
++        std::fs::create_dir(&root).unwrap();
++        let expected = root.join("Report.txt");
++        std::fs::write(&expected, "isolated fixture").unwrap();
++        std::fs::write(root.join("other.txt"), "not a match").unwrap();
++        std::fs::write(root.join(".Report-hidden.txt"), "hidden").unwrap();
++        let state = AitoolsState::open(dir.path().join("db"), None, &[]).unwrap();
++
++        let (result, events) = run_host_dispatcher_dag(
++            &state,
++            "os.files.find",
++            json!({ "root": root, "query": "REPORT" }),
++        )
++        .await;
++        let outputs = result.expect("the real dispatcher must read the isolated directory");
++        let expected_output = json!({ "root": root, "matches": [expected] });
++        assert_eq!(outputs.len(), 1);
++        assert_eq!(outputs["host-read"], expected_output);
++        assert_eq!(
++            events,
++            [
++                DagEvent::NodeStarted {
++                    node_id: "host-read".into(),
++                    tool_name: "os.files.find".into(),
++                },
++                DagEvent::NodeCompleted {
++                    node_id: "host-read".into(),
++                    output: expected_output,
++                },
++            ]
++        );
++    }
++
++    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++    async fn spec_016_r6a_host_dispatcher_unwired_tools_fail_without_completion() {
++        let dir = TempDir::new().unwrap();
++        let state = AitoolsState::open(dir.path(), None, &[]).unwrap();
++        for tool in [
++            "os.clipboard.write",
++            "os.apps.launch",
++            "plugin.unwired",
++            "os.unknown",
++        ] {
++            let (result, events) = run_host_dispatcher_dag(&state, tool, json!({})).await;
++            let error = result.expect_err("unwired tools must never return placeholder success");
++            assert!(
++                matches!(&error, aitools_ai::AiError::Provider(reason)
++                    if reason.starts_with("unsupported_tool:") && reason.contains(tool)),
++                "unexpected error for {tool}: {error}"
++            );
++            assert_host_node_failed(&events, &error);
++        }
++    }
++
++    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++    async fn spec_016_r6a_host_dispatcher_missing_directory_is_an_error() {
++        let dir = TempDir::new().unwrap();
++        let state = AitoolsState::open(dir.path().join("db"), None, &[]).unwrap();
++        let (result, events) = run_host_dispatcher_dag(
++            &state,
++            "os.files.find",
++            json!({ "root": dir.path().join("missing"), "query": "" }),
++        )
++        .await;
++        let error = result.expect_err("a failed directory read must not become an empty success");
++        assert!(
++            matches!(&error, aitools_ai::AiError::Provider(reason)
++                if reason.contains("os.files.find") && !reason.starts_with("unsupported_")),
++            "unexpected read error: {error}"
++        );
++        assert_host_node_failed(&events, &error);
++    }
++
+     /// Registers a minimal v1 `plugin.json` plugin so permission-gated sync tests have a loaded
+     /// caller (`SPEC-016-R4a` denies unknown plugin IDs).
+     fn load_v1_test_plugin(state: &AitoolsState, root: &std::path::Path, id: &str) {
+warning: unused workspace dependency `enigo`
+  --> Cargo.toml:37:1
+   |
+37 | enigo = "0.3"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `enigo`
+warning: unused workspace dependency `xcap`
+  --> Cargo.toml:36:1
+   |
+36 | xcap = "0.3"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `xcap`
+warning: unused field `version` in `workspace.package`
+  --> Cargo.toml:18:1
+   |
+18 | version = "1.0.0"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.version`
+warning: workspace (manifest) generated 3 warnings
+    Blocking waiting for file lock on build directory
+   Compiling aitools-native v1.0.0 (/Users/harris/Desktop/aitools/crates/aitools-native)
+   Compiling aitools-ai v1.0.0 (/Users/harris/Desktop/aitools/crates/aitools-ai)
+   Compiling tauri-plugin-aitools v1.0.0 (/Users/harris/Desktop/aitools/crates/tauri-plugin-aitools)
+error[E0433]: cannot find `test` in `tokio`
+    --> crates/tauri-plugin-aitools/src/lib.rs:1385:14
+     |
+1385 |     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+     |              ^^^^ could not find `test` in `tokio`
+
+error[E0433]: cannot find `test` in `tokio`
+    --> crates/tauri-plugin-aitools/src/lib.rs:1421:14
+     |
+1421 |     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+     |              ^^^^ could not find `test` in `tokio`
+
+error[E0433]: cannot find `test` in `tokio`
+    --> crates/tauri-plugin-aitools/src/lib.rs:1442:14
+     |
+1442 |     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+     |              ^^^^ could not find `test` in `tokio`
+
+For more information about this error, try `rustc --explain E0433`.
+error: could not compile `tauri-plugin-aitools` (lib test) due to 3 previous errors
+warning: build failed, waiting for other jobs to finish...
+diff --git a/crates/tauri-plugin-aitools/src/lib.rs b/crates/tauri-plugin-aitools/src/lib.rs
+index 6c82696..af74013 100644
+--- a/crates/tauri-plugin-aitools/src/lib.rs
++++ b/crates/tauri-plugin-aitools/src/lib.rs
+@@ -1329,6 +1329,137 @@ mod tests {
+     use base64::Engine as _;
+     use tempfile::TempDir;
+
++    fn run_host_dispatcher_dag(
++        state: &AitoolsState,
++        tool_name: &str,
++        arguments: Value,
++    ) -> (aitools_ai::Result<HashMap<String, Value>>, Vec<DagEvent>) {
++        let plan = DagPlan {
++            trace_id: "host-executor-fixture".into(),
++            nodes: vec![aitools_ai::planner::DagNode {
++                id: "host-read".into(),
++                tool_name: tool_name.into(),
++                // Exercise the dispatcher even for names absent from the advertised registry.
++                risk_tier: aitools_core::RiskTier::Tier0ReadOnly,
++                arguments,
++                depends_on: vec![],
++            }],
++        };
++        let executor = build_tool_executor(Arc::clone(&state.sessions));
++        let mut events = Vec::new();
++        let result = tokio::runtime::Builder::new_multi_thread()
++            .worker_threads(2)
++            .enable_all()
++            .build()
++            .expect("host fixture runtime")
++            .block_on(execute_dag(
++                &plan,
++                Arc::clone(&state.policy_guard),
++                Arc::clone(&state.hitl_broker),
++                |event| events.push(event),
++                Arc::new(move |tool_name, args| executor(tool_name, args)),
++            ));
++        (result, events)
++    }
++
++    fn assert_host_node_failed(events: &[DagEvent], error: &aitools_ai::AiError) {
++        assert!(
++            matches!(events, [
++                DagEvent::NodeStarted { node_id, .. },
++                DagEvent::NodeFailed { node_id: failed_id, reason },
++            ] if node_id == "host-read" && failed_id == node_id && reason == &error.to_string()),
++            "expected one NodeFailed and no NodeCompleted, got {events:?}"
++        );
++    }
++
++    #[test]
++    fn spec_016_r6a_host_registry_advertises_exact_supported_tools() {
++        let dir = TempDir::new().unwrap();
++        let state = AitoolsState::open(dir.path(), None, &[]).unwrap();
++        let registry = state.tool_registry.read().unwrap();
++        let tools = registry.select_for_prompt("all host capabilities", "");
++        let names: Vec<_> = tools.iter().map(|tool| tool.name.as_str()).collect();
++        assert_eq!(names, ["os.clipboard.read", "os.files.find"]);
++        assert_eq!(registry.len(), 2, "no unwired tools may be advertised");
++        assert!(tools
++            .iter()
++            .all(|tool| tool.risk_tier == aitools_core::RiskTier::Tier0ReadOnly));
++    }
++
++    #[test]
++    fn spec_016_r6a_host_dispatcher_finds_temp_file_through_dag() {
++        let dir = TempDir::new().unwrap();
++        let root = dir.path().join("files");
++        std::fs::create_dir(&root).unwrap();
++        let expected = root.join("Report.txt");
++        std::fs::write(&expected, "isolated fixture").unwrap();
++        std::fs::write(root.join("other.txt"), "not a match").unwrap();
++        std::fs::write(root.join(".Report-hidden.txt"), "hidden").unwrap();
++        let state = AitoolsState::open(dir.path().join("db"), None, &[]).unwrap();
++
++        let (result, events) = run_host_dispatcher_dag(
++            &state,
++            "os.files.find",
++            json!({ "root": root, "query": "REPORT" }),
++        );
++        let outputs = result.expect("the real dispatcher must read the isolated directory");
++        let expected_output = json!({ "root": root, "matches": [expected] });
++        assert_eq!(outputs.len(), 1);
++        assert_eq!(outputs["host-read"], expected_output);
++        assert_eq!(
++            events,
++            [
++                DagEvent::NodeStarted {
++                    node_id: "host-read".into(),
++                    tool_name: "os.files.find".into(),
++                },
++                DagEvent::NodeCompleted {
++                    node_id: "host-read".into(),
++                    output: expected_output,
++                },
++            ]
++        );
++    }
++
++    #[test]
++    fn spec_016_r6a_host_dispatcher_unwired_tools_fail_without_completion() {
++        let dir = TempDir::new().unwrap();
++        let state = AitoolsState::open(dir.path(), None, &[]).unwrap();
++        for tool in [
++            "os.clipboard.write",
++            "os.apps.launch",
++            "plugin.unwired",
++            "os.unknown",
++        ] {
++            let (result, events) = run_host_dispatcher_dag(&state, tool, json!({}));
++            let error = result.expect_err("unwired tools must never return placeholder success");
++            assert!(
++                matches!(&error, aitools_ai::AiError::Provider(reason)
++                    if reason.starts_with("unsupported_tool:") && reason.contains(tool)),
++                "unexpected error for {tool}: {error}"
++            );
++            assert_host_node_failed(&events, &error);
++        }
++    }
++
++    #[test]
++    fn spec_016_r6a_host_dispatcher_missing_directory_is_an_error() {
++        let dir = TempDir::new().unwrap();
++        let state = AitoolsState::open(dir.path().join("db"), None, &[]).unwrap();
++        let (result, events) = run_host_dispatcher_dag(
++            &state,
++            "os.files.find",
++            json!({ "root": dir.path().join("missing"), "query": "" }),
++        );
++        let error = result.expect_err("a failed directory read must not become an empty success");
++        assert!(
++            matches!(&error, aitools_ai::AiError::Provider(reason)
++                if reason.contains("os.files.find") && !reason.starts_with("unsupported_")),
++            "unexpected read error: {error}"
++        );
++        assert_host_node_failed(&events, &error);
++    }
++
+     /// Registers a minimal v1 `plugin.json` plugin so permission-gated sync tests have a loaded
+     /// caller (`SPEC-016-R4a` denies unknown plugin IDs).
+     fn load_v1_test_plugin(state: &AitoolsState, root: &std::path::Path, id: &str) {
+warning: unused workspace dependency `enigo`
+  --> Cargo.toml:37:1
+   |
+37 | enigo = "0.3"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `enigo`
+warning: unused workspace dependency `xcap`
+  --> Cargo.toml:36:1
+   |
+36 | xcap = "0.3"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `xcap`
+warning: unused field `version` in `workspace.package`
+  --> Cargo.toml:18:1
+   |
+18 | version = "1.0.0"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.version`
+warning: workspace (manifest) generated 3 warnings
+   Compiling aitools-ai v1.0.0 (/Users/harris/Desktop/aitools/crates/aitools-ai)
+warning: unused imports: `Id` and `JoinError`
+  --> crates/aitools-ai/src/planner.rs:13:19
+   |
+13 | use tokio::task::{Id, JoinError, JoinSet};
+   |                   ^^  ^^^^^^^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: constant `SETTLEMENT_TIMEOUT` is never used
+  --> crates/aitools-ai/src/planner.rs:30:7
+   |
+30 | const SETTLEMENT_TIMEOUT: Duration = Duration::from_millis(100);
+   |       ^^^^^^^^^^^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+   Compiling tauri-plugin-aitools v1.0.0 (/Users/harris/Desktop/aitools/crates/tauri-plugin-aitools)
+warning: `aitools-ai` (lib) generated 2 warnings (run `cargo fix --lib -p aitools-ai` to apply 1 suggestion)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 10.01s
+     Running unittests src/lib.rs (target/debug/build/tauri-plugin-aitools/19d73c26be53d29f/out/tauri_plugin_aitools-19d73c26be53d29f)
+
+running 4 tests
+
+thread 'tests::spec_016_r6a_host_registry_advertises_exact_supported_tools' (9310857) panicked at crates/tauri-plugin-aitools/src/lib.rs:1382:9:
+assertion `left == right` failed
+  left: ["os.apps.launch", "os.clipboard.read", "os.clipboard.write", "os.files.find"]
+ right: ["os.clipboard.read", "os.files.find"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'tests::spec_016_r6a_host_dispatcher_unwired_tools_fail_without_completion' (9310856) panicked at crates/tauri-plugin-aitools/src/lib.rs:1435:32:
+unwired tools must never return placeholder success: {"host-read": Object {"args": Object {}, "executed": String("os.clipboard.write")}}
+
+thread 'tests::spec_016_r6a_host_dispatcher_missing_directory_is_an_error' (9310855) panicked at crates/tauri-plugin-aitools/src/lib.rs:1454:28:
+a failed directory read must not become an empty success: {"host-read": Object {"matches": Array [], "root": String("/var/folders/rn/z78tpz1169d2bsdtlhs1v5br0000gn/T/.tmp1QoaLA/missing")}}
+test tests::spec_016_r6a_host_dispatcher_unwired_tools_fail_without_completion ... FAILED
+test tests::spec_016_r6a_host_registry_advertises_exact_supported_tools ... FAILED
+test tests::spec_016_r6a_host_dispatcher_missing_directory_is_an_error ... FAILED
+test tests::spec_016_r6a_host_dispatcher_finds_temp_file_through_dag ... ok
+
+failures:
+
+failures:
+    tests::spec_016_r6a_host_dispatcher_missing_directory_is_an_error
+    tests::spec_016_r6a_host_dispatcher_unwired_tools_fail_without_completion
+    tests::spec_016_r6a_host_registry_advertises_exact_supported_tools
+
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 134 filtered out; finished in 0.02s
+
+error: test failed, to rerun pass `-p tauri-plugin-aitools --lib`

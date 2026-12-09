@@ -1,0 +1,95 @@
+warning: unused workspace dependency `enigo`
+  --> Cargo.toml:37:1
+   |
+37 | enigo = "0.3"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `enigo`
+warning: unused workspace dependency `xcap`
+  --> Cargo.toml:36:1
+   |
+36 | xcap = "0.3"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `xcap`
+warning: unused field `version` in `workspace.package`
+  --> Cargo.toml:18:1
+   |
+18 | version = "1.0.0"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.version`
+warning: workspace (manifest) generated 3 warnings
+   Compiling ring v0.17.14
+   Compiling lmdb-master-sys v0.2.6
+   Compiling heed v0.21.0
+   Compiling rustls v0.23.46
+   Compiling aitools-core v1.0.0 (/Users/harris/Desktop/aitools/crates/aitools-core)
+   Compiling rustls-webpki v0.103.17
+   Compiling tokio-rustls v0.26.6
+   Compiling hyper-rustls v0.27.10
+   Compiling reqwest v0.12.28
+   Compiling aitools-ai v1.0.0 (/Users/harris/Desktop/aitools/crates/aitools-ai)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 8.41s
+     Running unittests src/lib.rs (target/debug/build/aitools-ai/5118aed4c5918ed2/out/aitools_ai-5118aed4c5918ed2)
+
+running 9 tests
+
+thread 'planner::terminal_tests::spec_011_r5b_panic_has_exact_node_and_unique_terminal' (9303891) panicked at crates/aitools-ai/src/planner_terminal_tests.rs:298:17:
+controlled crash belongs only to crash
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'planner::terminal_tests::spec_011_r5b_duplicate_ids_rejected_before_execution' (9303889) panicked at crates/aitools-ai/src/planner_terminal_tests.rs:336:5:
+assertion `left == right` failed: invalid IDs executed tools: ["duplicate", "duplicate"]
+  left: 2
+ right: 0
+
+thread 'planner::terminal_tests::spec_011_r5b_empty_ids_rejected_before_execution' (9303890) panicked at crates/aitools-ai/src/planner_terminal_tests.rs:336:5:
+assertion `left == right` failed: invalid IDs executed tools: [""]
+  left: 1
+ right: 0
+
+thread 'planner::terminal_tests::spec_011_r5a_second_error_does_not_replace_first' (9303887) panicked at crates/aitools-ai/src/planner_terminal_tests.rs:274:5:
+later error replaced first: Err(Provider("second controlled error"))
+
+thread 'planner::terminal_tests::spec_011_r5a_same_batch_success_survives_independent_denial' (9303886) panicked at crates/aitools-ai/src/planner_terminal_tests.rs:143:5:
+same-batch successful payload was lost: [NodeStarted { node_id: "safe", tool_name: "safe" }, NodeStarted { node_id: "gate", tool_name: "gate" }, HitlSuspended { node_id: "gate", tool_name: "gate", risk_tier: Tier1StateMutating, arguments: Object {}, timeout_ms: 120000 }, NodeFailed { node_id: "gate", reason: "denied by user" }, NodeFailed { node_id: "safe", reason: "aborted after step 'gate' was denied or cancelled" }]
+test planner::terminal_tests::spec_011_r5a_hitl_approvals_remain_serial ... ok
+test planner::terminal_tests::spec_011_r5a_second_error_does_not_replace_first ... FAILED
+test planner::terminal_tests::spec_011_r5b_duplicate_ids_rejected_before_execution ... FAILED
+
+thread 'planner::terminal_tests::spec_011_r5b_panic_has_exact_node_and_unique_terminal' (9303891) panicked at crates/aitools-ai/src/planner_terminal_tests.rs:313:5:
+panic lost its task identity: [NodeStarted { node_id: "crash", tool_name: "crash" }, NodeStarted { node_id: "ordinary", tool_name: "ordinary" }, NodeFailed { node_id: "ordinary", reason: "invalid skill document: ordinary failure" }, NodeFailed { node_id: "crash", reason: "aborted after step 'ordinary' failed" }, DependencyFailed { node_id: "child", blocked_by: "crash" }]
+test planner::terminal_tests::spec_011_r5b_empty_ids_rejected_before_execution ... FAILED
+test planner::terminal_tests::spec_011_r5a_same_batch_success_survives_independent_denial ... FAILED
+test planner::terminal_tests::spec_011_r5b_panic_has_exact_node_and_unique_terminal ... FAILED
+
+thread 'planner::terminal_tests::spec_011_r5a_sibling_error_interrupts_hitl_wait' (9303888) panicked at crates/aitools-ai/src/planner_terminal_tests.rs:224:6:
+sibling error must interrupt approval, not wait for its 120s deadline: Elapsed(())
+
+thread 'planner::terminal_tests::spec_011_r5a_first_error_cancels_pending_and_skips_descendants' (9303884) panicked at crates/aitools-ai/src/planner_terminal_tests.rs:185:25:
+first error must not wait for a permanently pending sibling: Elapsed(())
+test planner::terminal_tests::spec_011_r5a_sibling_error_interrupts_hitl_wait ... FAILED
+test planner::terminal_tests::spec_011_r5a_first_error_cancels_pending_and_skips_descendants ... FAILED
+
+thread 'planner::terminal_tests::spec_011_r5b_settlement_uses_one_budget_and_reports_unknown_effects' (9303892) panicked at crates/aitools-ai/src/planner_terminal_tests.rs:436:25:
+non-cooperative sibling must not cause unbounded settlement: Elapsed(())
+test planner::terminal_tests::spec_011_r5b_settlement_uses_one_budget_and_reports_unknown_effects ... FAILED
+
+failures:
+
+failures:
+    planner::terminal_tests::spec_011_r5a_first_error_cancels_pending_and_skips_descendants
+    planner::terminal_tests::spec_011_r5a_same_batch_success_survives_independent_denial
+    planner::terminal_tests::spec_011_r5a_second_error_does_not_replace_first
+    planner::terminal_tests::spec_011_r5a_sibling_error_interrupts_hitl_wait
+    planner::terminal_tests::spec_011_r5b_duplicate_ids_rejected_before_execution
+    planner::terminal_tests::spec_011_r5b_empty_ids_rejected_before_execution
+    planner::terminal_tests::spec_011_r5b_panic_has_exact_node_and_unique_terminal
+    planner::terminal_tests::spec_011_r5b_settlement_uses_one_budget_and_reports_unknown_effects
+
+test result: FAILED. 1 passed; 8 failed; 0 ignored; 0 measured; 23 filtered out; finished in 1.01s
+
+error: test failed, to rerun pass `-p aitools-ai --lib`

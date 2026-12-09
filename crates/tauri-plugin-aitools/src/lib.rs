@@ -276,8 +276,15 @@ impl AitoolsState {
         let model_broker = Arc::new(RwLock::new(default_broker));
         let faults = Arc::new(Mutex::new(FaultInjectionConfig::default()));
 
+        let mut builtins = ToolRegistry::new();
+        builtins.register_builtin_os_defaults();
         let mut registry = ToolRegistry::new();
-        registry.register_builtin_os_defaults();
+        // Advertise only capabilities wired to the desktop dispatcher (SPEC-016-R6a).
+        for name in ["os.clipboard.read", "os.files.find"] {
+            if let Some(tool) = builtins.get(name) {
+                registry.register(tool.clone());
+            }
+        }
 
         let http_client = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(60))
@@ -746,18 +753,34 @@ impl Drop for ResetBoolGuard {
     }
 }
 
+/// Tracks approval focus protection for the prompt stream (`SPEC-016-R6a`).
+fn update_hitl_focus_guard(flag: &AtomicBool, event: &AgentStreamEvent) {
+    if matches!(event, AgentStreamEvent::HitlSuspended { .. }) {
+        flag.store(true, Ordering::Relaxed);
+    }
+    // A sibling terminal event says nothing about the pending approval. Resolution
+    // releases its guard; ResetBoolGuard covers denial, timeout and outer drop.
+}
+
+/// Builds the shared desktop dispatcher without blocking async workers (SPEC-016-R6a).
+///
+/// Only read-only OS work is supported. Cancelling the DAG wrapper stops waiting, but
+/// does not prove that a queued or running blocking OS read stopped. There is no
+/// rollback or strict wall-clock cancellation guarantee for the underlying read.
 fn build_tool_executor(
-    sessions: Arc<PluginSessionManager>,
-) -> Arc<dyn Fn(String, Value) -> aitools_ai::planner::ToolExecFuture + Send + Sync> {
-    Arc::new(move |tool_name: String, args: Value| {
-        let sessions = Arc::clone(&sessions);
-        Box::pin(async move { execute_host_tool(&sessions, &tool_name, args) })
-            as aitools_ai::planner::ToolExecFuture
-    })
+) -> impl Fn(String, Value) -> aitools_ai::planner::ToolExecFuture + Send + Sync + 'static {
+    |tool_name, args| {
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || execute_host_tool(&tool_name, args))
+                .await
+                .map_err(|err| {
+                    aitools_ai::AiError::Provider(format!("host tool task failed: {err}"))
+                })?
+        })
+    }
 }
 
 fn execute_host_tool(
-    _sessions: &PluginSessionManager,
     tool_name: &str,
     args: Value,
 ) -> std::result::Result<Value, aitools_ai::AiError> {
@@ -765,8 +788,7 @@ fn execute_host_tool(
         "os.clipboard.read" => {
             let text = SystemClipboard
                 .get_text()
-                .ok()
-                .flatten()
+                .map_err(|err| aitools_ai::AiError::Provider(format!("os.clipboard.read: {err}")))?
                 .unwrap_or_default();
             Ok(json!({ "text": text }))
         }
@@ -784,53 +806,37 @@ fn execute_host_tool(
                 .or_else(dirs::home_dir)
                 .unwrap_or_else(|| PathBuf::from("."));
             let mut matches = Vec::new();
-            if let Ok(entries) = std::fs::read_dir(&root) {
-                for entry in entries.flatten().take(200) {
-                    let path = entry.path();
-                    let name = entry.file_name().to_string_lossy().to_string();
-                    if name.starts_with('.') {
-                        continue;
-                    }
-                    if query.is_empty() || name.to_ascii_lowercase().contains(&query) {
-                        matches.push(path.to_string_lossy().to_string());
-                        if matches.len() >= 25 {
-                            break;
-                        }
+            let entries = std::fs::read_dir(&root).map_err(|err| {
+                aitools_ai::AiError::Provider(format!(
+                    "os.files.find: read directory failed: {err}"
+                ))
+            })?;
+            for entry in entries.take(200) {
+                let entry = entry.map_err(|err| {
+                    aitools_ai::AiError::Provider(format!(
+                        "os.files.find: directory entry failed: {err}"
+                    ))
+                })?;
+                let path = entry.path();
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.starts_with('.') {
+                    continue;
+                }
+                if query.is_empty() || name.to_ascii_lowercase().contains(&query) {
+                    matches.push(path.to_string_lossy().to_string());
+                    if matches.len() >= 25 {
+                        break;
                     }
                 }
             }
             Ok(json!({ "root": root.to_string_lossy(), "matches": matches }))
         }
-        "os.shell.run" => {
-            let command = args
-                .get("command")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .trim();
-            if command.is_empty() {
-                return Ok(json!({ "ok": false, "stdout": "", "stderr": "empty command" }));
-            }
-            #[cfg(target_os = "windows")]
-            let out = std::process::Command::new("cmd")
-                .args(["/C", command])
-                .output();
-            #[cfg(not(target_os = "windows"))]
-            let out = std::process::Command::new("sh")
-                .args(["-c", command])
-                .output();
-            match out {
-                Ok(output) => Ok(json!({
-                    "ok": output.status.success(),
-                    "status": output.status.code(),
-                    "stdout": String::from_utf8_lossy(&output.stdout),
-                    "stderr": String::from_utf8_lossy(&output.stderr),
-                })),
-                Err(err) => Err(aitools_ai::AiError::Provider(format!(
-                    "shell execution failed: {err}"
-                ))),
-            }
-        }
-        _ => Ok(json!({ "executed": tool_name, "args": args })),
+        "os.shell.run" => Err(aitools_ai::AiError::Provider(
+            "unsupported_cancellation: os.shell.run requires a cancellable process executor".into(),
+        )),
+        _ => Err(aitools_ai::AiError::Provider(format!(
+            "unsupported_tool: {tool_name}"
+        ))),
     }
 }
 
@@ -868,14 +874,7 @@ async fn submit_agent_prompt<R: Runtime>(
         .clone();
     let policy_guard = Arc::clone(&state.policy_guard);
     let hitl_broker = Arc::clone(&state.hitl_broker);
-    let executor = Arc::new({
-        let sessions = Arc::clone(&state.sessions);
-        move |tool_name: String, args: Value| {
-            let sessions = Arc::clone(&sessions);
-            Box::pin(async move { execute_host_tool(&sessions, &tool_name, args) })
-                as aitools_ai::planner::ToolExecFuture
-        }
-    });
+    let executor = Arc::new(build_tool_executor());
     let profile_kind = ModelProfileKind::parse_lenient(profile.as_deref().unwrap_or("balanced"));
     let keys = KeychainApiKeyProvider;
 
@@ -893,17 +892,7 @@ async fn submit_agent_prompt<R: Runtime>(
         policy_guard,
         hitl_broker,
         move |ev| {
-            if matches!(ev, AgentStreamEvent::HitlSuspended { .. }) {
-                hitl_flag.store(true, Ordering::Relaxed);
-            } else if matches!(
-                ev,
-                AgentStreamEvent::NodeCompleted { .. }
-                    | AgentStreamEvent::NodeFailed { .. }
-                    | AgentStreamEvent::DependencyFailed { .. }
-                    | AgentStreamEvent::Completed { .. }
-            ) {
-                hitl_flag.store(false, Ordering::Relaxed);
-            }
+            update_hitl_focus_guard(&hitl_flag, &ev);
             let _ = on_event.send(ev);
         },
         executor,
@@ -933,13 +922,7 @@ async fn run_agent_dag<R: Runtime>(
     let hitl_flag = Arc::clone(&state.hitl_active);
     let guard = Arc::clone(&state.policy_guard);
     let broker = Arc::clone(&state.hitl_broker);
-    let sessions = Arc::clone(&state.sessions);
-    let _ = build_tool_executor(Arc::clone(&sessions));
-    let executor = Arc::new(move |tool_name: String, args: Value| {
-        let sessions = Arc::clone(&sessions);
-        Box::pin(async move { execute_host_tool(&sessions, &tool_name, args) })
-            as aitools_ai::planner::ToolExecFuture
-    });
+    let executor = Arc::new(build_tool_executor());
 
     execute_dag(
         &plan,
@@ -1328,6 +1311,190 @@ mod tests {
     use aitools_js_bridge::build_initialization_script_with_preload_props;
     use base64::Engine as _;
     use tempfile::TempDir;
+
+    #[test]
+    fn spec_016_r6a_sibling_completion_preserves_pending_focus_guard() {
+        let flag = AtomicBool::new(false);
+        update_hitl_focus_guard(
+            &flag,
+            &AgentStreamEvent::HitlSuspended {
+                node_id: "approval".into(),
+                tool_name: "unsupported".into(),
+                risk_tier: aitools_core::RiskTier::Tier2DestructiveOrExternal,
+                arguments: json!({}),
+                timeout_ms: 120_000,
+            },
+        );
+        assert!(flag.load(Ordering::Relaxed));
+        update_hitl_focus_guard(
+            &flag,
+            &AgentStreamEvent::NodeCompleted {
+                node_id: "sibling".into(),
+                output: json!({ "retained": true }),
+            },
+        );
+        assert!(
+            flag.load(Ordering::Relaxed),
+            "sibling completion must not release pending approval focus"
+        );
+    }
+
+    fn run_host_dispatcher_dag(
+        state: &AitoolsState,
+        tool_name: &str,
+        arguments: Value,
+    ) -> (aitools_ai::Result<HashMap<String, Value>>, Vec<DagEvent>) {
+        let plan = DagPlan {
+            trace_id: "host-executor-fixture".into(),
+            nodes: vec![aitools_ai::planner::DagNode {
+                id: "host-read".into(),
+                tool_name: tool_name.into(),
+                // Exercise the dispatcher even for names absent from the advertised registry.
+                risk_tier: aitools_core::RiskTier::Tier0ReadOnly,
+                arguments,
+                depends_on: vec![],
+            }],
+        };
+        let executor = build_tool_executor();
+        let mut events = Vec::new();
+        let result = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("host fixture runtime")
+            .block_on(execute_dag(
+                &plan,
+                Arc::clone(&state.policy_guard),
+                Arc::clone(&state.hitl_broker),
+                |event| events.push(event),
+                Arc::new(executor),
+            ));
+        (result, events)
+    }
+
+    fn assert_host_node_failed(events: &[DagEvent], error: &aitools_ai::AiError) {
+        assert!(
+            matches!(events, [
+                DagEvent::NodeStarted { node_id, .. },
+                DagEvent::NodeFailed { node_id: failed_id, reason },
+            ] if node_id == "host-read" && failed_id == node_id && reason == &error.to_string()),
+            "expected one NodeFailed and no NodeCompleted, got {events:?}"
+        );
+    }
+
+    #[test]
+    fn spec_016_r6a_host_registry_advertises_exact_supported_tools() {
+        let dir = TempDir::new().unwrap();
+        let state = AitoolsState::open(dir.path(), None, &[]).unwrap();
+        let registry = state.tool_registry.read().unwrap();
+        let tools = registry.select_for_prompt("all host capabilities", "");
+        let names: Vec<_> = tools.iter().map(|tool| tool.name.as_str()).collect();
+        assert_eq!(names, ["os.clipboard.read", "os.files.find"]);
+        assert_eq!(registry.len(), 2, "no unwired tools may be advertised");
+        assert!(tools
+            .iter()
+            .all(|tool| tool.risk_tier == aitools_core::RiskTier::Tier0ReadOnly));
+    }
+
+    #[test]
+    fn spec_016_r6a_host_dispatcher_finds_temp_file_through_dag() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path().join("files");
+        std::fs::create_dir(&root).unwrap();
+        let expected = root.join("Report.txt");
+        std::fs::write(&expected, "isolated fixture").unwrap();
+        std::fs::write(root.join("other.txt"), "not a match").unwrap();
+        std::fs::write(root.join(".Report-hidden.txt"), "hidden").unwrap();
+        let state = AitoolsState::open(dir.path().join("db"), None, &[]).unwrap();
+
+        let (result, events) = run_host_dispatcher_dag(
+            &state,
+            "os.files.find",
+            json!({ "root": root, "query": "REPORT" }),
+        );
+        let outputs = result.expect("the real dispatcher must read the isolated directory");
+        let expected_output = json!({ "root": root, "matches": [expected] });
+        assert_eq!(outputs.len(), 1);
+        assert_eq!(outputs["host-read"], expected_output);
+        assert_eq!(
+            events,
+            [
+                DagEvent::NodeStarted {
+                    node_id: "host-read".into(),
+                    tool_name: "os.files.find".into(),
+                },
+                DagEvent::NodeCompleted {
+                    node_id: "host-read".into(),
+                    output: expected_output,
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn spec_016_r6a_host_dispatcher_unwired_tools_fail_without_completion() {
+        let dir = TempDir::new().unwrap();
+        let state = AitoolsState::open(dir.path(), None, &[]).unwrap();
+        for tool in [
+            "os.clipboard.write",
+            "os.apps.launch",
+            "plugin.unwired",
+            "os.unknown",
+        ] {
+            let (result, events) = run_host_dispatcher_dag(&state, tool, json!({}));
+            let error = result.expect_err("unwired tools must never return placeholder success");
+            assert!(
+                matches!(&error, aitools_ai::AiError::Provider(reason)
+                    if reason.starts_with("unsupported_tool:") && reason.contains(tool)),
+                "unexpected error for {tool}: {error}"
+            );
+            assert_host_node_failed(&events, &error);
+        }
+    }
+
+    #[test]
+    fn spec_016_r6a_host_dispatcher_missing_directory_is_an_error() {
+        let dir = TempDir::new().unwrap();
+        let state = AitoolsState::open(dir.path().join("db"), None, &[]).unwrap();
+        let (result, events) = run_host_dispatcher_dag(
+            &state,
+            "os.files.find",
+            json!({ "root": dir.path().join("missing"), "query": "" }),
+        );
+        let error = result.expect_err("a failed directory read must not become an empty success");
+        assert!(
+            matches!(&error, aitools_ai::AiError::Provider(reason)
+                if reason.contains("os.files.find") && !reason.starts_with("unsupported_")),
+            "unexpected read error: {error}"
+        );
+        assert_host_node_failed(&events, &error);
+    }
+
+    // New fail-closed contract test: intentionally not run against the old shell dispatcher.
+    #[test]
+    fn spec_016_r6a_host_dispatcher_rejects_shell_without_creating_marker() {
+        let dir = TempDir::new().unwrap();
+        let marker = dir.path().join("shell-must-not-run.marker");
+        let state = AitoolsState::open(dir.path().join("db"), None, &[]).unwrap();
+        #[cfg(target_os = "windows")]
+        let command = format!("type nul > \"{}\"", marker.display());
+        #[cfg(not(target_os = "windows"))]
+        let command = format!(": > '{}'", marker.to_string_lossy().replace('\'', "'\\''"));
+
+        let (result, events) =
+            run_host_dispatcher_dag(&state, "os.shell.run", json!({ "command": command }));
+        assert!(
+            !marker.exists(),
+            "the host must never launch the shell command"
+        );
+        let error = result.expect_err("shell execution lacks a verified cancellation contract");
+        assert!(
+            matches!(&error, aitools_ai::AiError::Provider(reason)
+                if reason.starts_with("unsupported_cancellation:") && reason.contains("os.shell.run")),
+            "unexpected shell error: {error}"
+        );
+        assert_host_node_failed(&events, &error);
+    }
 
     /// Registers a minimal v1 `plugin.json` plugin so permission-gated sync tests have a loaded
     /// caller (`SPEC-016-R4a` denies unknown plugin IDs).

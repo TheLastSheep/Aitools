@@ -1,0 +1,81 @@
+warning: unused workspace dependency `enigo`
+  --> Cargo.toml:37:1
+   |
+37 | enigo = "0.3"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `enigo`
+warning: unused workspace dependency `xcap`
+  --> Cargo.toml:36:1
+   |
+36 | xcap = "0.3"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `xcap`
+warning: unused field `version` in `workspace.package`
+  --> Cargo.toml:18:1
+   |
+18 | version = "1.0.0"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.version`
+warning: workspace (manifest) generated 3 warnings
+   Compiling aitools-ai v1.0.0 (/Users/harris/Desktop/aitools/crates/aitools-ai)
+   Compiling tauri-plugin-aitools v1.0.0 (/Users/harris/Desktop/aitools/crates/tauri-plugin-aitools)
+error[E0433]: cannot find type `RiskTier` in this scope
+    --> crates/tauri-plugin-aitools/src/lib.rs:1327:24
+     |
+1327 |             risk_tier: RiskTier::Tier2DestructiveOrExternal,
+     |                        ^^^^^^^^ use of undeclared type `RiskTier`
+
+For more information about this error, try `rustc --explain E0433`.
+error: could not compile `tauri-plugin-aitools` (lib test) due to 1 previous error
+warning: build failed, waiting for other jobs to finish...
+warning: unused workspace dependency `enigo`
+  --> Cargo.toml:37:1
+   |
+37 | enigo = "0.3"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `enigo`
+warning: unused workspace dependency `xcap`
+  --> Cargo.toml:36:1
+   |
+36 | xcap = "0.3"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `xcap`
+warning: unused field `version` in `workspace.package`
+  --> Cargo.toml:18:1
+   |
+18 | version = "1.0.0"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.version`
+warning: workspace (manifest) generated 3 warnings
+   Compiling tauri-plugin-aitools v1.0.0 (/Users/harris/Desktop/aitools/crates/tauri-plugin-aitools)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 7.44s
+     Running unittests src/lib.rs (target/debug/build/tauri-plugin-aitools/6d66467435b55271/out/tauri_plugin_aitools-6d66467435b55271)
+
+running 1 test
+test tests::spec_016_r6a_sibling_completion_preserves_pending_focus_guard ... FAILED
+
+failures:
+
+---- tests::spec_016_r6a_sibling_completion_preserves_pending_focus_guard stdout ----
+
+thread 'tests::spec_016_r6a_sibling_completion_preserves_pending_focus_guard' (9388953) panicked at crates/tauri-plugin-aitools/src/lib.rs:1336:9:
+sibling completion must not release pending approval focus
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    tests::spec_016_r6a_sibling_completion_preserves_pending_focus_guard
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 139 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p tauri-plugin-aitools --lib`

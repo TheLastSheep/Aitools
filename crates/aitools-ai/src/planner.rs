@@ -2,15 +2,17 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::future::Future;
+use std::ops::ControlFlow;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::task::Poll;
 use std::time::Duration;
 
 use aitools_core::RiskTier;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::oneshot;
-use tokio::task::JoinSet;
+use tokio::task::{Id, JoinError, JoinSet};
 use tracing::{info_span, Instrument};
 
 use crate::broker::{ApiKeyProvider, ModelBroker, ModelProfileKind};
@@ -26,6 +28,8 @@ pub const MAX_DAG_NODES: usize = 8;
 pub const MAX_DAG_DEPTH: usize = 4;
 /// Maximum wait for user HITL confirmation (`SPEC-011-R5`).
 pub const HITL_TIMEOUT: Duration = Duration::from_secs(120);
+/// Single cancellation settlement budget for a halted turn (`SPEC-011-R5b`).
+const SETTLEMENT_TIMEOUT: Duration = Duration::from_millis(100);
 
 /// Single step in a multi-tool execution DAG (`SPEC-011-R2`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -122,11 +126,16 @@ pub type ToolExecFuture = Pin<Box<dyn Future<Output = Result<Value>> + Send>>;
 
 /// Executes a [`DagPlan`] using `JoinSet` for independent nodes and `oneshot` HITL suspension.
 ///
+/// The first observed failure stops dispatch. Successful payloads remain in the event stream
+/// even on error; pending tasks get abort requests with a single 100 ms settlement budget.
+/// Cancellation does not undo external effects. A responsive runtime and nonblocking event
+/// callback are required; dropping this future does not guarantee terminal event delivery.
+///
 /// # Errors
 ///
-/// Returns [`AiError::Provider`] if the DAG has cyclic/unresolvable dependencies or a task
-/// panics, [`AiError::HitlDenied`] if a suspended HITL confirmation is denied or dropped, or
-/// propagates errors from `executor`.
+/// Returns [`AiError::Provider`] for invalid IDs, cyclic/unresolvable dependencies, exceeded
+/// bounds or a task panic, [`AiError::HitlDenied`] for failed HITL confirmation, or the first
+/// observed error from `executor`. No partial output map is returned on error.
 pub async fn execute_dag<F, E>(
     plan: &DagPlan,
     guard: Arc<PolicyGuard>,
@@ -146,13 +155,19 @@ where
             )));
         }
 
-        let mut outputs: HashMap<String, Value> = HashMap::with_capacity(plan.nodes.len());
-        let mut completed: HashSet<String> = HashSet::with_capacity(plan.nodes.len());
-        let mut started: HashSet<String> = HashSet::with_capacity(plan.nodes.len());
-        let remaining: Vec<DagNode> = plan.nodes.clone();
+        let mut ids = HashSet::with_capacity(plan.nodes.len());
+        for node in &plan.nodes {
+            if node.id.trim().is_empty() || !ids.insert(&node.id) {
+                return Err(AiError::Provider(
+                    "DAG node IDs must be nonempty and unique".into(),
+                ));
+            }
+        }
+
+        let mut progress = DagProgress::default();
         let mut depth = 0usize;
 
-        while completed.len() < remaining.len() {
+        while progress.completed.len() < plan.nodes.len() {
             depth += 1;
             if depth > MAX_DAG_DEPTH {
                 return Err(AiError::Provider(format!(
@@ -160,10 +175,10 @@ where
                 )));
             }
 
-            let ready: Vec<DagNode> = remaining
+            let ready: Vec<DagNode> = plan.nodes
                 .iter()
-                .filter(|n| !completed.contains(&n.id))
-                .filter(|n| n.depends_on.iter().all(|dep| completed.contains(dep)))
+                .filter(|n| !progress.completed.contains(&n.id))
+                .filter(|n| n.depends_on.iter().all(|dep| progress.completed.contains(dep)))
                 .cloned()
                 .collect();
 
@@ -174,37 +189,66 @@ where
             }
 
             let mut join_set = JoinSet::new();
-            let halt: Option<(String, String, AiError)> = 'batch: {
-                for mut node in ready {
-                    interpolate_variables(&mut node.arguments, &outputs);
-                    let upstream = collect_upstream(&node.depends_on, &outputs);
-                    if !upstream.is_null() {
-                        inject_upstream(&mut node.arguments, upstream);
-                    }
+            let mut task_nodes = HashMap::new();
+            for mut node in ready {
+                progress.consume_ready(&mut join_set, &mut task_nodes, &mut on_event);
+                if progress.halt.is_some() {
+                    break;
+                }
+                interpolate_variables(&mut node.arguments, &progress.outputs);
+                let upstream = collect_upstream(&node.depends_on, &progress.outputs);
+                if !upstream.is_null() {
+                    inject_upstream(&mut node.arguments, upstream);
+                }
 
-                    on_event(DagEvent::NodeStarted {
+                on_event(DagEvent::NodeStarted {
+                    node_id: node.id.clone(),
+                    tool_name: node.tool_name.clone(),
+                });
+                progress.started.insert(node.id.clone());
+
+                if let GateDecision::RequireSessionApproval { .. }
+                | GateDecision::RequireExplicitApproval { .. } = guard.evaluate(
+                    &node.tool_name,
+                    node.risk_tier,
+                    &node.id,
+                    &node.arguments,
+                    false,
+                ) {
+                    let rx = hitl_broker.register(&node.id);
+                    on_event(DagEvent::HitlSuspended {
                         node_id: node.id.clone(),
                         tool_name: node.tool_name.clone(),
+                        risk_tier: node.risk_tier,
+                        arguments: node.arguments.clone(),
+                        timeout_ms: HITL_TIMEOUT.as_millis().try_into().unwrap_or(u64::MAX),
                     });
-                    started.insert(node.id.clone());
-
-                    if let GateDecision::RequireSessionApproval { .. }
-                    | GateDecision::RequireExplicitApproval { .. } = guard.evaluate(
-                        &node.tool_name,
-                        node.risk_tier,
-                        &node.id,
-                        &node.arguments,
-                        false,
-                    ) {
-                        let rx = hitl_broker.register(&node.id);
-                        on_event(DagEvent::HitlSuspended {
-                            node_id: node.id.clone(),
-                            tool_name: node.tool_name.clone(),
-                            risk_tier: node.risk_tier,
-                            arguments: node.arguments.clone(),
-                            timeout_ms: HITL_TIMEOUT.as_millis().try_into().unwrap_or(u64::MAX),
-                        });
-                        let resolution = match tokio::time::timeout(HITL_TIMEOUT, rx).await {
+                    // Only one approval card at a time, but never stop observing siblings.
+                    // Pin one timeout so successful siblings cannot extend the approval window.
+                    let approval = tokio::time::timeout(HITL_TIMEOUT, rx);
+                    tokio::pin!(approval);
+                    let resolution = loop {
+                        // Biased select without Tokio's dev-only `macros` feature.
+                        // join_next_with_id is cancel-safe when its pending future is dropped.
+                        let response = std::future::poll_fn(|cx| {
+                            let mut next = std::pin::pin!(join_set.join_next_with_id());
+                            if let Poll::Ready(Some(result)) = next.as_mut().poll(cx) {
+                                return Poll::Ready(ControlFlow::Continue(result));
+                            }
+                            approval.as_mut().poll(cx).map(ControlFlow::Break)
+                        }).await;
+                        match response {
+                            ControlFlow::Continue(result) => {
+                                progress.record_join(result, &mut task_nodes, &mut on_event);
+                                if progress.halt.is_some() {
+                                    break None;
+                                }
+                            }
+                            ControlFlow::Break(response) => break Some(response),
+                        }
+                    };
+                    if let Some(resolution) = resolution {
+                        let resolution = match resolution {
                             Err(_) => Err(AiError::HitlDenied {
                                 tool: node.tool_name.clone(),
                                 reason: "HITL confirmation timed out after 120s".into(),
@@ -235,98 +279,136 @@ where
                             },
                         };
                         if let Err(err) = resolution {
-                            let reason = match &err {
-                                AiError::HitlDenied { reason, .. } => reason.clone(),
-                                other => other.to_string(),
-                            };
-                            break 'batch Some((node.id.clone(), reason, err));
+                            progress.record_error(node.id, err);
+                            break;
                         }
                     }
-
-                    let exec = Arc::clone(&executor);
-                    let node_id = node.id.clone();
-                    let tool_name = node.tool_name.clone();
-                    let args = node.arguments.clone();
-                    join_set.spawn(async move {
-                        match exec(tool_name, args).await {
-                            Ok(value) => Ok::<(String, Value), (String, AiError)>((node_id, value)),
-                            Err(err) => Err((node_id, err)),
-                        }
-                    });
                 }
-                None
-            };
 
-            if let Some((origin_id, reason, err)) = halt {
-                join_set.abort_all();
-                while join_set.join_next().await.is_some() {}
-                emit_terminal_failures(
-                    plan,
-                    &completed,
-                    &started,
-                    &[(origin_id.clone(), reason.clone())],
-                    &format!("aborted after step '{origin_id}' was denied or cancelled"),
-                    &mut on_event,
-                );
-                return Err(err);
-            }
-
-            let mut node_errors: Vec<(String, String)> = Vec::new();
-            let mut provider_error: Option<AiError> = None;
-            while let Some(res) = join_set.join_next().await {
-                let (node_id, out) = match res {
-                    Ok(Ok(pair)) => pair,
-                    Ok(Err((failed_id, err))) => {
-                        node_errors.push((failed_id, err.to_string()));
-                        provider_error = Some(err);
-                        continue;
-                    }
-                    Err(join_err) => {
-                        provider_error = Some(AiError::Provider(join_err.to_string()));
-                        continue;
-                    }
-                };
-                on_event(DagEvent::NodeCompleted {
-                    node_id: node_id.clone(),
-                    output: out.clone(),
+                // Approval/callbacks may have allowed another task to finish. Observe it
+                // before dispatch, including an approved node whose executor has not run.
+                progress.consume_ready(&mut join_set, &mut task_nodes, &mut on_event);
+                if let Some((origin, _)) = &progress.halt {
+                    progress.failures.push((node.id, format!(
+                        "cancelled: execution not dispatched after step '{origin}' failed"
+                    )));
+                    break;
+                }
+                let exec = Arc::clone(&executor);
+                let handle = join_set.spawn(async move {
+                    exec(node.tool_name, node.arguments).await
                 });
-                completed.insert(node_id.clone());
-                outputs.insert(node_id, out);
+                task_nodes.insert(handle.id(), node.id);
             }
 
-            if let Some(err) = provider_error {
+            while progress.halt.is_none() {
+                let Some(result) = join_set.join_next_with_id().await else {
+                    break;
+                };
+                progress.record_join(result, &mut task_nodes, &mut on_event);
+            }
+
+            if progress.halt.is_some() {
+                let deadline = tokio::time::Instant::now() + SETTLEMENT_TIMEOUT;
                 join_set.abort_all();
-                while join_set.join_next().await.is_some() {}
-                let reason = err.to_string();
-                let mut failures: Vec<(String, String)> = node_errors;
-                if failures.is_empty() {
-                    for node in plan
-                        .nodes
-                        .iter()
-                        .filter(|n| started.contains(&n.id) && !completed.contains(&n.id))
-                    {
-                        failures.push((node.id.clone(), reason.clone()));
-                    }
+                // Abort does not erase completed results. Collect them through the same
+                // path, but never reset this deadline or drain indefinitely after it.
+                while let Ok(Some(result)) =
+                    tokio::time::timeout_at(deadline, join_set.join_next_with_id()).await
+                {
+                    progress.record_join(result, &mut task_nodes, &mut on_event);
                 }
-                let origin = failures
-                    .first()
-                    .map_or_else(|| "task".to_string(), |(id, _)| id.clone());
+                let (origin, err) = progress.halt.take().expect("halt latched before settlement");
                 emit_terminal_failures(
                     plan,
-                    &completed,
-                    &started,
-                    &failures,
-                    &format!("aborted after step '{origin}' failed"),
+                    &progress.completed,
+                    &progress.started,
+                    &progress.failures,
+                    &format!(
+                        "cancellation_unconfirmed: abort requested after step '{origin}' failed; external effects unknown"
+                    ),
                     &mut on_event,
                 );
                 return Err(err);
             }
         }
 
-        Ok(outputs)
+        Ok(progress.outputs)
     }
     .instrument(span)
     .await
+}
+
+/// Shared result accounting for dispatch, approval waits, and bounded settlement.
+#[derive(Default)]
+struct DagProgress {
+    outputs: HashMap<String, Value>,
+    completed: HashSet<String>,
+    started: HashSet<String>,
+    failures: Vec<(String, String)>,
+    halt: Option<(String, AiError)>,
+}
+
+impl DagProgress {
+    fn record_error(&mut self, node_id: String, err: AiError) {
+        let reason = match &err {
+            AiError::HitlDenied { reason, .. } => reason.clone(),
+            other => other.to_string(),
+        };
+        self.failures.push((node_id.clone(), reason));
+        // Later executor errors and settlement panics must not replace the first cause.
+        self.halt.get_or_insert((node_id, err));
+    }
+
+    fn record_join<E: FnMut(DagEvent)>(
+        &mut self,
+        result: std::result::Result<(Id, Result<Value>), JoinError>,
+        task_nodes: &mut HashMap<Id, String>,
+        on_event: &mut E,
+    ) {
+        let task_id = match &result {
+            Ok((id, _)) => *id,
+            Err(err) => err.id(),
+        };
+        let node_id = task_nodes
+            .remove(&task_id)
+            .expect("every spawned task has a node");
+        match result {
+            Ok((_, Ok(output))) => {
+                on_event(DagEvent::NodeCompleted {
+                    node_id: node_id.clone(),
+                    output: output.clone(),
+                });
+                self.completed.insert(node_id.clone());
+                self.outputs.insert(node_id, output);
+            }
+            Ok((_, Err(err))) => self.record_error(node_id, err),
+            Err(err) if err.is_cancelled() => {
+                // These tasks can only be aborted by settlement, after a halt is latched.
+                self.failures.push((node_id, format!(
+                    "cancelled: task drop confirmed after abort; external effects are not rolled back ({err})"
+                )));
+            }
+            Err(err) => {
+                let error = AiError::Provider(format!("step '{node_id}' task failed: {err}"));
+                self.record_error(node_id, error);
+            }
+        }
+    }
+
+    fn consume_ready<E: FnMut(DagEvent)>(
+        &mut self,
+        tasks: &mut JoinSet<Result<Value>>,
+        task_nodes: &mut HashMap<Id, String>,
+        on_event: &mut E,
+    ) {
+        while self.halt.is_none() {
+            let Some(result) = tasks.try_join_next_with_id() else {
+                break;
+            };
+            self.record_join(result, task_nodes, on_event);
+        }
+    }
 }
 
 /// Emits the terminal `node_failed` / `dependency_failed` events for a halted turn
@@ -1042,6 +1124,10 @@ fn split_stream_chunks(text: &str) -> Vec<String> {
     }
     chunks
 }
+
+#[cfg(test)]
+#[path = "planner_terminal_tests.rs"]
+mod terminal_tests;
 
 #[cfg(test)]
 mod tests {

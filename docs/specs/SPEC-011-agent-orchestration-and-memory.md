@@ -1,8 +1,8 @@
 # SPEC-011: Ambient Context Stream, Multi-Tool DAG Orchestrator & Agent Memory
 
 - **Status:** Active
-- **Progress:** [2026-12-08 stage summary and remaining concurrency blockers](../progress/2026-12-08-00-stage-summary.md)
-- **Version:** 1.2.0
+- **Progress:** [2026-12-08 first-error convergence and cancellation boundary](../progress/2026-12-08-05-dag-terminal.md)
+- **Version:** 1.3.0
 - **Owner Crates:** `crates/aitools-ai`, `crates/aitools-core`
 
 ## 1. Ambient Context Envelope & Zero-Query Intent Anchoring
@@ -21,12 +21,17 @@
   2. Emit an `HitlSuspended` event over the active `tauri::ipc::Channel`. The event MUST carry the host's `timeout_ms` confirmation window so the renderer can calculate a local deadline without embedding the timeout separately.
   3. Resume execution immediately upon approval. On rejection, timeout, dropped channel, or policy rejection, emit a terminal `NodeFailed` event for the blocked node, cancel the still-pending sibling tasks in the current topological batch, emit `DependencyFailed` for every unrun descendant, and only then return the HITL error. Previously completed node events and outputs remain part of the turn. Traceability: `spec_011_r5_deny_marks_step_failed_and_skips_dependents`, `spec_011_r5_timeout_marks_step_failed` and `spec_011_r5_completed_safe_result_survives_later_denial`.
 
+- **SPEC-011-R5a (First observed failure and bounded settlement):** An ordinary executor error, task panic, or HITL denial/timeout MUST latch the first failure observed by the scheduler. No subsequent error may replace it and no further node may be dispatched after it is observed. While awaiting approval the scheduler MUST continue consuming running siblings. Already completed results, including results in the same batch that are collected during settlement, MUST retain their `NodeCompleted` payloads and MUST NOT later become `NodeFailed`. On an error return those payloads remain available through the event stream (the return type does not supply a partial output map).
+- **SPEC-011-R5b (One terminal event and cancellation boundary):** Each started node MUST receive exactly one terminal event on a normally returning halted turn. Task IDs MUST associate panics/cancellation with their originating node. Pending siblings receive abort requests; settlement has a single **100 ms** budget rather than an unbounded drain. A confirmed dropped task reports `NodeFailed` with a `cancelled:` reason; a task still outstanding at the deadline reports `NodeFailed` with `cancellation_unconfirmed:` and explicitly unknown external effects. Neither means transaction undo or process termination. Unstarted descendants receive `DependencyFailed`; unstarted independent work remains unstarted. Duplicate/empty node IDs MUST be rejected before any execution. The time bound assumes a responsive async runtime; a non-yielding/blocking executor is unsupported for a strict wall-clock cancellation guarantee. Desktop shell execution MUST fail closed until a cancellable process contract exists; blocking read-only host operations MUST NOT block async executor workers. These are source-level execution contracts, not native application acceptance.
+
 ## 3. Tiered Agent Memory & Workflow Solidification
 
 - **SPEC-011-R6 (Session Scratchpad):** Active agent sessions maintain a bounded `SessionScratchpad` persisted in LMDB (`agent_memory` namespace).
 - **SPEC-011-R7 (Workflow Macro Solidification):** Completed multi-tool DAGs MUST be serializable into deterministic `WorkflowMacro` records in LMDB (`agent_memory` namespace) and indexed directly into `SPEC-005` hybrid search (`to_feature_entry`) and `SKILL.md` (`to_skill_markdown`).
 
 ## 4. Implementation & Verification Status (Updated 2026-12-08)
+
+- **R5a/R5b source verification:** [Node 5](../progress/2026-12-08-05-dag-terminal.md) records 8 failing / 1 passing old-implementation regressions, then 9/9 passing and 20 repeated rounds (180/180). Traceability: [`spec_011_r5a_*` / `spec_011_r5b_*`](../../crates/aitools-ai/src/planner_terminal_tests.rs) cover same-batch success/denial, pending siblings, failure during approval, first-error preservation, exact panic attribution, serial cards, invalid IDs and one settlement budget with unknown effects. Earlier R5 descriptions below are historical; they do not imply process termination or transaction undo. Cross-run approval identity remains a separate next node.
 
 - **Status:** Implemented and verified across `crates/aitools-ai` and `crates/aitools-core`:
   - `SPEC-011-R1` / `R2`: `ContextEnvelope` & `suggest_zero_query_actions` — verified by `spec_011_r1_classifies_context_and_returns_top_3_suggestions` (`crates/aitools-ai/src/context_fusion.rs`).

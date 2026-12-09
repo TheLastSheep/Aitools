@@ -159,6 +159,8 @@ The current `aitools mcp serve --transport stdio` slice supports `initialize`, `
 
 [文档索引](docs/README.md) · [节点进度与验证记录](docs/progress/README.md) · [Agent 执行底座路线](docs/design/agent-native-execution-roadmap.md)
 
+最新源码节点：[DAG 首错收敛与真实桌面执行](docs/progress/2026-12-08-05-dag-terminal.md)；签名 WebKit、物理键盘/IME、wake/RSS 仍为 BLOCKED。
+
 ## Verification & Development Commands
 
 ```bash
