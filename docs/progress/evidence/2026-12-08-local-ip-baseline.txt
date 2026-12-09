@@ -1,0 +1,45 @@
+warning: unused workspace dependency `enigo`
+  --> Cargo.toml:37:1
+   |
+37 | enigo = "0.3"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `enigo`
+warning: unused workspace dependency `xcap`
+  --> Cargo.toml:36:1
+   |
+36 | xcap = "0.3"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `xcap`
+warning: unused field `version` in `workspace.package`
+  --> Cargo.toml:18:1
+   |
+18 | version = "1.0.0"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.version`
+warning: workspace (manifest) generated 3 warnings
+   Compiling aitools-telemetry v1.0.0 (/Users/harris/Desktop/aitools/crates/aitools-telemetry)
+   Compiling aitools-core v1.0.0 (/Users/harris/Desktop/aitools/crates/aitools-core)
+   Compiling aitools-js-bridge v1.0.0 (/Users/harris/Desktop/aitools/crates/aitools-js-bridge)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 4.30s
+     Running tests/spec_015_ztools_parity.rs (target/debug/build/aitools-js-bridge/22e901437c050d95/out/spec_015_ztools_parity-22e901437c050d95)
+
+running 1 test
+
+thread 'spec_015_r2_pure_rust_quickjs_node_compat_runs_real_ztools_without_node' (9124380) panicked at crates/aitools-js-bridge/tests/spec_015_ztools_parity.rs:1519:9:
+expected local-ip showNotification call
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test spec_015_r2_pure_rust_quickjs_node_compat_runs_real_ztools_without_node ... FAILED
+
+failures:
+
+failures:
+    spec_015_r2_pure_rust_quickjs_node_compat_runs_real_ztools_without_node
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 12 filtered out; finished in 0.13s
+
+error: test failed, to rerun pass `-p aitools-js-bridge --test spec_015_ztools_parity`

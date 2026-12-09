@@ -1333,6 +1333,10 @@ fn spec_015_r2_pure_rust_quickjs_node_compat_runs_real_ztools_without_node() {
     ];
     let has_tarball = legacy_backup_tarball();
     if let Some(ref tarball) = has_tarball {
+        eprintln!(
+            "[SPEC-015 QuickJsNodeCompat corpus] local upstream backup: {}",
+            tarball.display()
+        );
         let mut cmd = Command::new("tar");
         cmd.arg("-xzf")
             .arg(tarball)
@@ -1345,7 +1349,10 @@ fn spec_015_r2_pure_rust_quickjs_node_compat_runs_real_ztools_without_node() {
         let status = cmd.status().expect("tar extract failed");
         assert!(status.success(), "tar extraction of ZTools plugins failed");
     } else {
-        // Minimal self-contained mirrors when running on CI without the local backup tarball.
+        // These mirrors exercise runtime contracts, not six-plugin upstream acceptance.
+        eprintln!(
+            "[SPEC-015 QuickJsNodeCompat corpus] synthetic mirrors (local backup absent; not upstream acceptance)"
+        );
         plugins_root = TempDir::new().unwrap();
         let ct = plugins_root.path().join("char-transform/lib");
         std::fs::create_dir_all(&ct).unwrap();
@@ -1362,11 +1369,11 @@ fn spec_015_r2_pure_rust_quickjs_node_compat_runs_real_ztools_without_node() {
 
         let li = plugins_root.path().join("local-ip");
         std::fs::create_dir_all(&li).unwrap();
-        std::fs::write(li.join("preload.js"), "const os = require('os'); window.exports = { ip: { mode: 'none', args: { enter() { os.networkInterfaces(); window.ztools.copyText('127.0.0.1'); setTimeout(() => window.ztools.outPlugin(true), 0); } } } };").unwrap();
+        std::fs::write(li.join("preload.js"), "const os = require('os'); window.exports = { ip: { mode: 'none', args: { enter() { os.networkInterfaces(); window.ztools.copyText('127.0.0.1'); window.ztools.showNotification('已复制内网 IP：127.0.0.1'); setTimeout(() => window.ztools.outPlugin(true), 0); } } } };").unwrap();
 
         let md = plugins_root.path().join("markdown/public");
         std::fs::create_dir_all(&md).unwrap();
-        std::fs::write(md.join("preload.js"), "const fs = require('fs'), path = require('path'), { fileURLToPath } = require('url'); window.ztools.readMarkdownLocalImage = async (u) => { const p = u.startsWith('file://') ? fileURLToPath(u) : u; return { success: fs.existsSync(p), fileName: path.basename(p), contentType: 'image/png', buffer: fs.readFileSync(p) }; };").unwrap();
+        std::fs::write(md.join("preload.js"), "window.ztools.onPluginEnter(() => {}); const fs = require('fs'), path = require('path'), { fileURLToPath } = require('url'); window.ztools.readMarkdownLocalImage = async (u) => { const p = u.startsWith('file://') ? fileURLToPath(u) : u; return { success: fs.existsSync(p), fileName: path.basename(p), contentType: 'image/png', buffer: fs.readFileSync(p) }; };").unwrap();
 
         let mqp = plugins_root.path().join("memo-quick-paste");
         std::fs::create_dir_all(&mqp).unwrap();
