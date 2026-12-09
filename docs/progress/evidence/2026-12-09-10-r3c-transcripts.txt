@@ -1,0 +1,128 @@
+SPEC-009-R3c real-subprocess transcripts and budget reachability — 2026-12-09
+
+Everything below is literal stdout from `./target/debug/aitools mcp serve --transport stdio` driven as
+a child process. Each request is written as one line, stdin is flushed, and the reader waits for one
+line with a 10 s deadline; nothing is batched, so the capture shows the same interaction shape an
+external MCP agent sees. Frames longer than 300 bytes are shown truncated with their true byte length
+noted on the same line. Provenance: mcp.rs sha256 26d0480edb4af96b1103eacd74ad94ddd7f3f9c0b21466079a021717a23a5db2,
+target/debug/aitools sha256 173b727a857a06dc0482530ae3f3bef47e1f5f7c3122bf850bb7b57d0a637367
+(27,089,816 bytes, built 2026-12-09 04:16:07 PST), captured 04:16:40 PST = 12:16:40Z.
+Scripts: /tmp/r3c_capture.py (transcripts), /tmp/r3c_reach.py (budget sweep).
+
+Two capture mistakes are recorded rather than quietly fixed. (1) The first framing pass labelled a
+1,000,060-byte line "oversized"; 1 MiB is 1,048,576 bytes, so the frame was legal and the server
+answered `ping` normally. The sweep was repeated with a genuinely over-cap frame, which is what the
+frame_too_large block below shows. (2) The first modern pass built requests without the jsonrpc member,
+which is a -32600 case, not a version case; the requests were regenerated with the envelope present.
+Neither mistake changed a production assertion — they changed what the capture proved.
+
+== A. modern-era session (client sends params._meta on every request) ==
+[modern] --> server/discover with no params at all (era probe)
+      req  {"jsonrpc":"2.0","id":1,"method":"server/discover"}
+      ans  {"error":{"code":-32601,"data":{"reason":"unknown_method"},"message":"Method not found: server/discover"},"id":1,"jsonrpc":"2.0"}
+[modern] --> ping with no params (legacy path, no _meta)
+      req  {"jsonrpc":"2.0","id":2,"method":"ping","params":{}}
+      ans  {"id":2,"jsonrpc":"2.0","result":{}}
+[modern] --> initialize carrying modern _meta (must be refused)
+      req  {"id":3,"jsonrpc":"2.0","method":"initialize","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
+      ans  {"error":{"code":-32601,"data":{"reason":"handshake_removed"},"message":"initialize was removed in 2026-07-28; call server/discover and send the version in params._meta"},"id":3,"jsonrpc":"2.0"}
+[modern] --> tools/list, 2026-07-28
+      req  {"id":4,"jsonrpc":"2.0","method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
+      ans  {"id":4,"jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"aitools","version":"1.0.0"}},"tools":[{"description":"Decode standard Base64 to UTF-8 text locally; input at most 64 KiB UTF-8","inputSchema":{"additionalProperties":false,"properties":{"input":{"maxLength":6553 (line truncated at 300 B, full frame is 959 bytes)
+[modern] --> tools/call text.base64_encode, 2026-07-28
+      req  {"id":5,"jsonrpc":"2.0","method":"tools/call","params":{"name":"text.base64_encode","arguments":{"input":"你好"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
+      ans  {"id":5,"jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"aitools","version":"1.0.0"}},"content":[{"text":"{\"output\":\"5L2g5aW9\"}","type":"text"}],"isError":false,"structuredContent":{"output":"5L2g5aW9"}}}
+[modern] --> ping, 2026-07-28
+      req  {"id":6,"jsonrpc":"2.0","method":"ping","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
+      ans  {"id":6,"jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"aitools","version":"1.0.0"}}}}
+[modern] --> tools/call with 65,537-byte input (over the 64 KiB budget)
+      req  {"id":7,"jsonrpc":"2.0","method":"tools/call","params":{"name":"text.base64_encode","arguments":{"input":"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+      ans  {"id":7,"jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"aitools","version":"1.0.0"}},"content":[{"text":"{\"errorCode\":\"input_too_large\",\"message\":\"Input exceeds 64 KiB of UTF-8 text\",\"recoverable\":true,\"suggestedFixes\":[\"Reduce input before retrying.\"], (line truncated at 300 B, full frame is 605 bytes)
+[modern] --> tools/call naming an unlisted tool
+      req  {"id":8,"jsonrpc":"2.0","method":"tools/call","params":{"name":"file.write","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
+      ans  {"error":{"code":-32602,"message":"Unknown tool name"},"id":8,"jsonrpc":"2.0"}
+[modern] --> server/discover claiming an unsupported version
+      req  {"id":9,"jsonrpc":"2.0","method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2099-01-01","io.modelcontextprotocol/clientCapabilities":{}}}}
+      ans  {"error":{"code":-32022,"data":{"requested":"2099-01-01","supported":["2026-07-28","2025-11-25"]},"message":"Unsupported protocol version"},"id":9,"jsonrpc":"2.0"}
+[modern] --> ping, 2026-07-28 (session still healthy after the version refusal)
+      req  {"id":10,"jsonrpc":"2.0","method":"ping","params":{"_meta2":1,"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
+      ans  {"id":10,"jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"aitools","version":"1.0.0"}}}}
+[modern] --> notifications/cancelled
+      req  {"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"3","reason":"client asked to stop"}}
+      notification (no answer expected)
+[modern] --> ping without params._meta
+      req  {"jsonrpc":"2.0","id":11,"method":"ping"}
+      ans  {"id":11,"jsonrpc":"2.0","result":{}}
+[modern] exit/late/stderr = (0, 0, 0)
+
+== B. legacy handshake session (2025-11-25 shape, no params._meta) ==
+[legacy] --> initialize, 2025-11-25 handshake
+      req  {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"external-agent","version":"9"}}}
+      ans  {"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{}},"protocolVersion":"2025-11-25","serverInfo":{"name":"aitools","version":"1.0.0"}}}
+[legacy] --> initialize asking for 2026-07-28 over the handshake path (must fall back)
+      req  {"jsonrpc":"2.0","id":2,"method":"initialize","params":{"protocolVersion":"2026-07-28","capabilities":{},"clientInfo":{"name":"external-agent","version":"9"}}}
+      ans  {"id":2,"jsonrpc":"2.0","result":{"capabilities":{"tools":{}},"protocolVersion":"2025-11-25","serverInfo":{"name":"aitools","version":"1.0.0"}}}
+[legacy] --> tools/list, legacy
+      req  {"jsonrpc":"2.0","id":3,"method":"tools/list"}
+      ans  {"id":3,"jsonrpc":"2.0","result":{"tools":[{"description":"Decode standard Base64 to UTF-8 text locally; input at most 64 KiB UTF-8","inputSchema":{"additionalProperties":false,"properties":{"input":{"maxLength":65536,"type":"string"}},"required":["input"],"type":"object"},"name":"text.base64_decode (line truncated at 300 B, full frame is 875 bytes)
+[legacy] --> tools/call text.base64_decode, legacy
+      req  {"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"text.base64_decode","arguments":{"input":"5L2g5aW9"}}}
+      ans  {"id":4,"jsonrpc":"2.0","result":{"content":[{"text":"{\"output\":\"你好\"}","type":"text"}],"isError":false,"structuredContent":{"output":"你好"}}}
+[legacy] --> server/discover on the legacy path (must be unknown_method)
+      req  {"jsonrpc":"2.0","id":5,"method":"server/discover"}
+      ans  {"error":{"code":-32601,"data":{"reason":"unknown_method"},"message":"Method not found: server/discover"},"id":5,"jsonrpc":"2.0"}
+[legacy] --> ping, legacy
+      req  {"jsonrpc":"2.0","id":6,"method":"ping"}
+      ans  {"id":6,"jsonrpc":"2.0","result":{}}
+[legacy] --> initialize missing clientInfo
+      req  {"jsonrpc":"2.0","id":7,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{}}}
+      ans  {"error":{"code":-32602,"data":{"reason":"clientInfo"},"message":"initialize requires protocolVersion, capabilities and clientInfo"},"id":7,"jsonrpc":"2.0"}
+[legacy] --> notifications/initialized
+      req  {"jsonrpc":"2.0","method":"notifications/initialized","params":{}}
+      notification (no answer expected)
+[legacy] exit/late/stderr = (0, 0, 0)
+
+== C. framing and envelope failures, then recovery ==
+[framing] --> malformed JSON (5 bytes sent)
+      ans  {"error":{"code":-32700,"data":{"reason":"invalid_json"},"message":"key must be a string at line 1 column 2"},"id":null,"jsonrpc":"2.0"}
+[framing] --> batch array frame (47 bytes sent)
+      ans  {"error":{"code":-32600,"data":{"reason":"message_must_be_an_object"},"message":"an MCP frame must be one JSON-RPC request object; batch arrays are not supported"},"id":null,"jsonrpc":"2.0"}
+[framing] --> frame without jsonrpc (24 bytes sent)
+      ans  {"error":{"code":-32600,"data":{"reason":"jsonrpc_must_be_2_0"},"message":"the jsonrpc member must be the string \"2.0\""},"id":2,"jsonrpc":"2.0"}
+[framing] --> string request id (legal JSON-RPC) (46 bytes sent)
+      ans  {"id":"req-a","jsonrpc":"2.0","result":{}}
+[framing] --> object request id (illegal) (46 bytes sent)
+      ans  {"error":{"code":-32600,"data":{"reason":"id_must_be_a_string_or_integer"},"message":"the request id is unusable, so it is not echoed"},"id":null,"jsonrpc":"2.0"}
+[framing] --> params is not an object (51 bytes sent)
+      ans  {"error":{"code":-32600,"data":{"reason":"params_must_be_an_object"},"message":"the params member must be an object when present"},"id":3,"jsonrpc":"2.0"}
+[framing] --> oversized frame above the 1 MiB read cap (1100060 bytes sent)
+      ans  {"error":{"code":-32700,"data":{"discardedBytes":1100001,"limitBytes":1048576,"reason":"frame_too_large"},"message":"The message exceeds the frame budget and was discarded"},"id":null,"jsonrpc":"2.0"}
+[framing] --> ping after the bad frames (52 bytes sent)
+      ans  {"id":5,"jsonrpc":"2.0","result":{}}
+[framing] exit/late/stderr = (0, 0, 0)
+
+Reading notes for C: a batch array is refused with -32600 rather than served as several requests;
+a string request id is legal JSON-RPC 2.0 and is served normally, while an object id is refused with
+data.reason=id_must_be_a_string_or_integer and id:null so an unusable id is never echoed; after the
+-32700/-32600 frames the session keeps working, which is the recovery contract.
+
+== D. how close does one legal client request get to the response budgets? ==
+# each request is a single tools/call frame; result/frame sizes are bytes on stdout
+json array of 1s                   input= 65535 isError=False result= 163837 frame= 426202 (result 0.625 of 256 KiB, frame 0.406 of 1 MiB)
+json array of empty objects        input= 65536 isError=False result= 131072 frame= 327906 (result 0.500 of 256 KiB, frame 0.313 of 1 MiB)
+json array of 2-digit numbers      input= 65536 isError=True  result=      0 frame=    609 (result 0.000 of 256 KiB, frame 0.001 of 1 MiB)
+json array of nested pairs         input= 65536 isError=False result= 131072 frame= 327906 (result 0.500 of 256 KiB, frame 0.313 of 1 MiB)
+base64_encode of 64 KiB            input= 65536 isError=False result=  87384 frame= 174992 (result 0.333 of 256 KiB, frame 0.167 of 1 MiB)
+
+The 2-digit case was cut to 65,536 bytes by the harness itself, so it arrived as malformed JSON and the
+server returned tool_execution_error; it is kept above because it shows the byte-based input cap acting
+on a text that is legal at a shorter length. Measured ceiling over the shapes tried: result text
+163,837 bytes = 0.625 of the 256 KiB tool-result budget, whole frame 426,202 bytes = 0.406 of the 1 MiB
+response-frame guard. Both guards therefore stay source-only for the current three-tool catalogue and
+are held by the in-module unit tests written in node 9, not by a client request.
+
+== E. the discovery probe a modern client should actually send (same binary, run 04:18 PST) ==
+$ cat /tmp/probe.txt | ./target/debug/aitools mcp serve --transport stdio
+req  {"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
+ans  {"id":1,"jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"aitools","version":"1.0.0"}},"cacheScope":"public","capabilities":{"tools":{}},"resultType":"complete","supportedVersions":["2026-07-28","2025-11-25"],"ttlMs":3600000}}
+exit=0 stderr_bytes=0 (verified separately)

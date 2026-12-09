@@ -1,0 +1,221 @@
+# node 10 · SPEC-009-R3c full validation (2026-12-09)
+# branch codex/compat-gaps · baseline commit f941d59 (node 9) · adapter source untouched:
+# crates/aitools-cli/src/mcp.rs sha256 26d0480edb4af96b1103eacd74ad94ddd7f3f9c0b21466079a021717a23a5db2
+# before and after every run in this log; node 10 adds tests, a checklist, and docs only.
+# gate script: bash /tmp/r3c_gate.sh (run 04:24–04:29 PST = 12:24–12:29Z), raw capture follows.
+#
+# Key readings: fmt/clippy/doc/workspace-test/replay/audit/build/sdk-typecheck/bench all exit 0,
+# workspace 530 passed / 0 failed / 0 ignored across 58 result summaries (node 9: 525 / 57),
+# CLI crate 153 (node 9: 148), lib 32, mcp_protocol 15, mcp_client_conformance 5, mcp_execution 5,
+# replay 6/6, audit 11/11, renderer 80/80, svelte-check 0 errors / 0 warnings, bench P50=968us P99=1377us.
+# clippy's 6 warning lines are the pre-existing manifest noise (unused workspace deps enigo/xcap and
+# the unused workspace.package.version field); -D warnings applies to crate code and exits 0.
+#
+# node 10 · SPEC-009-R3c full validation (2026-12-09 04:24:00 PST)
+branch codex/compat-gaps · baseline commit f941d59
+working tree:
+working tree:
+ M docs/specs/SPEC-009-cli-mcp-skills-and-dsh.md
+?? crates/aitools-cli/tests/mcp_client_conformance.rs
+?? docs/progress/evidence/2026-12-09-10-r3c-green.txt
+?? docs/progress/evidence/2026-12-09-10-r3c-mutations.txt
+?? docs/progress/evidence/2026-12-09-10-r3c-transcripts.txt
+?? docs/verification/mcp-external-agent-acceptance.md
+
+## Rust gates
+fmt_exit=0
+clippy_exit=0
+clippy_manifest_warning_lines=6
+  warning: unused workspace dependency `enigo`
+  warning: unused workspace dependency `xcap`
+  warning: unused field `version` in `workspace.package`
+  warning: workspace (manifest) generated 3 warnings
+doc_exit=0
+doc_unresolved_or_error_lines=0
+workspace_test_exit=0
+result_summaries=58
+passed=530 failed=0 ignored=0
+
+## Node-relevant targets
+cli_test_exit=0
+cli passed=153 failed=0
+       Running unittests src/lib.rs (target/debug/build/aitools-cli/024aad7c84ea0aaa/out/aitools_cli-024aad7c84ea0aaa)
+  test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+       Running unittests src/main.rs (target/debug/build/aitools-cli/c38a978e586ff838/out/aitools-c38a978e586ff838)
+  test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+       Running tests/legacy_api_review.rs (target/debug/build/aitools-cli/abb75c20fa235136/out/legacy_api_review-abb75c20fa235136)
+  test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+       Running tests/legacy_asar.rs (target/debug/build/aitools-cli/b6f423da8a64b818/out/legacy_asar-b6f423da8a64b818)
+  test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+       Running tests/legacy_import.rs (target/debug/build/aitools-cli/b8e4fc661f29040d/out/legacy_import-b8e4fc661f29040d)
+  test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+       Running tests/legacy_manifest_advisories.rs (target/debug/build/aitools-cli/3313fa80cffa45b4/out/legacy_manifest_advisories-3313fa80cffa45b4)
+  test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+       Running tests/legacy_manifest_name.rs (target/debug/build/aitools-cli/b1044c80776dc412/out/legacy_manifest_name-b1044c80776dc412)
+  test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+       Running tests/legacy_ztools_packages.rs (target/debug/build/aitools-cli/5d7f6218be0d2149/out/legacy_ztools_packages-5d7f6218be0d2149)
+  test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.50s
+       Running tests/mcp_client_conformance.rs (target/debug/build/aitools-cli/d426af949cb3b389/out/mcp_client_conformance-d426af949cb3b389)
+  test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.80s
+       Running tests/mcp_execution.rs (target/debug/build/aitools-cli/2bcfaa4e91874eec/out/mcp_execution-2bcfaa4e91874eec)
+  test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+       Running tests/mcp_protocol.rs (target/debug/build/aitools-cli/8a5ecd78f8ea7330/out/mcp_protocol-8a5ecd78f8ea7330)
+  test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+       Running tests/migration_cli.rs (target/debug/build/aitools-cli/eeab4d691345b34b/out/migration_cli-eeab4d691345b34b)
+  test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+       Running tests/offline_migration.rs (target/debug/build/aitools-cli/2e5f80a915c14104/out/offline_migration-2e5f80a915c14104)
+  test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.03s
+       Running tests/offline_migration_boundaries.rs (target/debug/build/aitools-cli/c91620189f081669/out/offline_migration_boundaries-c91620189f081669)
+  test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.45s
+       Running tests/relay_clip_sync.rs (target/debug/build/aitools-cli/f262c45d2374ad04/out/relay_clip_sync-f262c45d2374ad04)
+  test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+       Running tests/relay_serve.rs (target/debug/build/aitools-cli/cd971dd7bc927c79/out/relay_serve-cd971dd7bc927c79)
+  test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+       Running tests/ztools_export.rs (target/debug/build/aitools-cli/d072ee61a9c0fb00/out/ztools_export-d072ee61a9c0fb00)
+  test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
+       Running tests/ztools_migration_cli.rs (target/debug/build/aitools-cli/4b48aaa30c50ad43/out/ztools_migration_cli-4b48aaa30c50ad43)
+  test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s
+  test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+r3c_lines_in_cli_log=5
+  test spec_009_r3c_version_probe_recovery_sequence ... ok
+  test spec_009_r3c_budget_and_failure_semantics ... ok
+  test spec_009_r3c_two_clients_do_not_share_state ... ok
+  test spec_009_r3c_modern_client_lockstep_session ... ok
+  test spec_009_r3c_legacy_client_handshake_session ... ok
+r3b_lines_in_cli_log=18
+
+## Harness replay (literal per-file loop)
+  ok   tests/traces/agent_hitl.ztrace
+  ok   tests/traces/builtin_ecosystem.ztrace
+  ok   tests/traces/legacy_sync.ztrace
+  ok   tests/traces/sdk_telemetry.ztrace
+  ok   tests/traces/wake_context.ztrace
+  ok   tests/traces/wasm_devtools.ztrace
+replay_ok=6 replay_fail=0
+
+## Plugin audit (literal per-directory loop)
+  ok   plugins/builtin/clipboard-history
+  ok   plugins/builtin/dev-docs-reference
+  ok   plugins/builtin/json-codec
+  ok   plugins/builtin/snipaste-legacy
+  ok   plugins/builtin/terminal-launchpad
+  ok   plugins/builtin/timestamp-calc
+  ok   plugins/builtin/todo-legacy
+  ok   plugins/builtin/translation
+  ok   examples/plugins/aitools-plugin-devtools
+  ok   examples/plugins/aitools-plugin-smart-clip
+  ok   examples/plugins/legacy-color-sample
+audit_ok=11 audit_fail=0
+
+## Renderer (corrected — see the note below)
+# First attempt used: pnpm --filter @aitools/renderer-svelte test
+#   pnpm_first_attempt_exit=0  pnpm_first_attempt_output_bytes=0
+# That reading proves nothing: packages/renderer-svelte/package.json has no "test" script
+# (scripts are dev / build / check), and pnpm in --filter mode exits 0 silently instead of
+# erroring. The invalid line is kept here rather than deleted, and the real repo gate was run:
+#   cd packages/renderer-svelte && node --test tests/*.test.ts
+renderer_exit=0
+renderer_tests=80 renderer_pass=80 renderer_fail=0 renderer_cancelled=0 renderer_skipped=0
+renderer_duration_ms=2358
+svelte_check_exit=0
+  svelte-check found 0 errors and 0 warnings
+build_exit=0
+  dist/assets/index-CLSNxF_3.js    176.97 kB │ gzip: 58.14 kB
+  ✓ built in 818ms
+sdk_typecheck_exit=0
+sdk_typecheck_output_bytes=       0
+
+## Core bench
+bench_exit=0
+  1200-feature search: P50=968us, P99=1377us (budget: <= 5000us)
+  LMDB get_doc:        P50=0us, P99=1us (SPEC-000 P50 <= 300us, P99 <= 5000us)
+
+## Provenance and hygiene
+diff_check_exit=0
+  26d0480edb4af96b1103eacd74ad94ddd7f3f9c0b21466079a021717a23a5db2  crates/aitools-cli/src/mcp.rs
+  7685c0cd5254453570f5d33e732fbfb9fc610c5115473e5e3892703ef078c725  crates/aitools-cli/src/lib.rs
+  a6c8d54ce3554fd6626d7c865bfd02f2019b0777152e55c8dba9c1810c2a6a0f  crates/aitools-cli/tests/mcp_protocol.rs
+  ba2e0a17406bd50c0ec067a3bf1afec000320215487d89ed027ee5ae9ae9a9ac  crates/aitools-cli/tests/mcp_client_conformance.rs
+  846402ce90f09f9d974e7694ebdb2f7f6793bda2434de6df282c631ed7663f02  docs/verification/mcp-external-agent-acceptance.md
+stat:
+  2026-12-09 04:14:09 crates/aitools-cli/src/mcp.rs
+  2026-12-09 04:11:46 crates/aitools-cli/tests/mcp_client_conformance.rs
+  2026-12-09 04:23:17 docs/verification/mcp-external-agent-acceptance.md
+  2026-12-09 04:16:07 target/debug/aitools
+tag_count=2
+## Post-log re-verification of the final tree (2026-12-09 04:27:57 PST)
+# run after the node-10 report, both index files, SPEC-000 and README edits landed
+fmt_exit=0
+clippy_exit=0
+doc_exit=0
+doc_error_lines=0
+workspace_test_exit=0
+result_summaries=58
+passed=530 failed=0 ignored=0
+conformance_target=0 spec_009_r3c_ok_lines=5
+diff_check_exit=0
+  26d0480edb4af96b1103eacd74ad94ddd7f3f9c0b21466079a021717a23a5db2  crates/aitools-cli/src/mcp.rs
+# manual smoke, checklist section 7 verbatim:
+smoke_exit=0 stdout_lines=2 stderr_bytes=0
+  {"id":1,"jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"aitools","version":"1.0.0"}},"cacheScope":"public","capabilities":{"tools":{}},"resultType":"complete","support
+  {"id":2,"jsonrpc":"2.0","result":{}}
+new_files_bytes:
+     25458 docs/verification/mcp-external-agent-acceptance.md
+     22552 crates/aitools-cli/tests/mcp_client_conformance.rs
+     12574 docs/progress/2026-12-09-10-r3c-acceptance.md
+      5224 docs/progress/evidence/2026-12-09-10-r3c-green.txt
+     10731 docs/progress/evidence/2026-12-09-10-r3c-mutations.txt
+     12962 docs/progress/evidence/2026-12-09-10-r3c-transcripts.txt
+     98692 total
+conformance_target_correction: the awk above counted only the two lines after the Running header, so
+  conformance_target=0 is a grep artifact, not a missing run. The real lines are
+  `test result: ok. 5 passed; 0 failed; ... finished in 0.80s` for
+  crates/aitools-cli/tests/mcp_client_conformance.rs and 5 spec_009_r3c_* "... ok" rows,
+  which is what spec_009_r3c_ok_lines=5 records.
+
+## Alignment pass on the counts (doc-only edits, run after the block above)
+# The workspace test above does NOT cover the two doc edits described here; what was re-run
+# afterwards is recorded at the end of this block.
+# Convention now written into checklist 2 and report 3.2: one item id = one item, so B2/B3/B4 are
+# three items sharing one table row, and C8b is a sub-case of C8 rather than a fifteenth C item.
+#   4.1 A1-A8        =  8 items -> 7 automated / 0 source-only / 1 blocked
+#   4.2 B1-B11       = 11 items -> 8 / 1 / 2
+#   4.3 C1-C11(C8b)  = 11 items -> 10 / 1 / 0
+#   4.4 D1-D6        =  6 items -> 4 / 2 / 0
+#   6   E1-E6        =  6 items -> 0 / 0 / 6
+#   total            = 42 items -> 29 / 4 / 9
+# Finding: the 合计 row (29/4/9) was right, but the two section rows were not. B read 7 automated
+# (it merged B2/B3/B4 into one) and C read 11 automated (it counted C8b separately), which is
+# inconsistent conventions in the same table. Corrected to B = 8, C = 10. No status label on any
+# item changed; only the roll-up cells.
+# Verification: python pass over the checklist extracting, for every bolded item line, the id group
+# and its `automated`/`source-only`/`blocked` tag, expanding slash groups and dropping "*b"
+# sub-cases, then comparing each section tuple with the table row:
+#   4.1 extracted 7/0/1  = 8 items  | table (7, 0, 1) | match=True
+#   4.2 extracted 8/1/2  = 11 items | table (8, 1, 2) | match=True
+#   4.3 extracted 10/1/0 = 11 items | table (10, 1, 0) | match=True
+#   4.4 extracted 4/2/0  = 6 items  | table (4, 2, 0) | match=True
+#   4.x total 29/4/3, +6 blocked from E1-E6 -> 29/4/9 = 42 items, equal to the 合计 row.
+# Grep for the superseded wordings ("11 项中 8 项", "9 + B2", "42 条、三分状态", per-section old
+# counts) across README.md, docs/README.md, docs/verification/mcp-external-agent-acceptance.md,
+# docs/progress/2026-12-09-10-r3c-acceptance.md, SPEC-000, SPEC-009, roadmap and ticket 05:
+# no match (exit 1).
+# Re-checked after these doc edits:
+#   link pass: every relative markdown link under docs/ plus README.md and docs/README.md,
+#     resolved against each file's own directory -> links_checked=633 broken=0.
+#     No earlier link count exists in this log, so this figure is stated on its own scope only.
+#   git diff --check exit=0
+#   0776bbf4900709599c8a96fe68a07adc32bec38153038713d82e1d927750d911  docs/verification/mcp-external-agent-acceptance.md
+#   bc1eaecbcb5f524b93431dd0121c9835f4b3b72a715752ffb6c83829d22f605f  docs/progress/2026-12-09-10-r3c-acceptance.md
+#   26d0480edb4af96b1103eacd74ad94ddd7f3f9c0b21466079a021717a23a5db2  crates/aitools-cli/src/mcp.rs
+# not re-run after these edits: cargo fmt/clippy/doc and the workspace test (the two files changed
+#   here are Markdown; the Rust tree is byte-identical to the post-log run above, mcp.rs hash equal).
+# Final-state re-check of the whole alignment pass (after corrections 4 and 5 were written into
+# checklist 5 and report 4): extraction over the checklist gives 4.x = 29 automated / 4 source-only /
+# 3 blocked, E rows = 6 -> totals 29/4/9, equal to the 合计 row (match=True); the report states the
+# same 42-item breakdown with B=8; links_checked=633 broken=0; git diff --check exit=0;
+# git diff --quiet HEAD -- crates/aitools-cli/src/mcp.rs exit=0 (implementation untouched by node 10).
+# Hashes of the final doc state:
+#   8230990289007c3631f0d30d597ec03b72647341628689f04e3c7ee417530367  docs/verification/mcp-external-agent-acceptance.md
+#   f20ac39ad0e55d9b328d2cef2f4c6058094e01f7d6c28c4e4c6c4e15cb831a17  docs/progress/2026-12-09-10-r3c-acceptance.md
+#   (this log file's own hash is not recorded: it changes as the line is appended.)

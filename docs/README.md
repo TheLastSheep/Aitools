@@ -6,6 +6,7 @@
 - [SDD 工作流](../CONTRIBUTING.md)：规格先行、测试追溯和验证门禁。
 - [规格目录](specs/)：[架构约束](specs/SPEC-000-architecture-invariants.md)、[CLI/MCP](specs/SPEC-009-cli-mcp-skills-and-dsh.md)、[Agent 编排](specs/SPEC-011-agent-orchestration-and-memory.md)、[离线导入](specs/SPEC-012-three-tier-ecosystem-sdk-and-migration.md)、[插件运行时](specs/SPEC-015-ztools-zero-mod-runtime.md)、[桌面宿主](specs/SPEC-016-desktop-wiring-and-security.md)、[UI](specs/SPEC-017-production-ui-and-builtin-plugins.md)。
 - [ZTools 平替验收](verification/ztools-replacement.md)、[使用链路](verification/ztools-usage-check.md)、[兼容矩阵](verification/ztools-compat-matrix.md)：原生、fixture、mock 和用户验收分层记录。
+- [外部 Agent MCP 接入验收清单](verification/mcp-external-agent-acceptance.md)：stdio 的逐帧合同、`server/discover` 探测顺序、每项的 `automated` / `source-only` / `blocked` 状态与复跑命令。
 
 ## 2026-12-08 节点
 
@@ -22,5 +23,6 @@
 
 - [8：SPEC-017-R3j 审批到期边界收口](progress/2026-12-09-08-r3j-deadline.md)
 - [9：SPEC-009-R3b 有界 stdio 帧与显式协议版本合同](progress/2026-12-09-09-r3b-stdio-framing.md)
+- [10：SPEC-009-R3c 外部 Agent 验收清单落地](progress/2026-12-09-10-r3c-acceptance.md)
 
 “已实现”“自动化已验证”“原生已验证”“用户接受”不互相替代。历史失败记录保留，后续修复用新节点链接说明，不改写旧数据。

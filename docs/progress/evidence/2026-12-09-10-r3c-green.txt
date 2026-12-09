@@ -1,0 +1,66 @@
+SPEC-009-R3c conformance suite green run on the final tree — 2026-12-09
+repo /Users/harris/Desktop/aitools · branch codex/compat-gaps · baseline commit f941d59 (node 9)
+new file under test: crates/aitools-cli/tests/mcp_client_conformance.rs (5 tests, real subprocess, lockstep)
+crates/aitools-cli/src/mcp.rs sha256 = 26d0480edb4af96b1103eacd74ad94ddd7f3f9c0b21466079a021717a23a5db2 (unchanged from node 9)
+target/debug/aitools sha256 = 173b727a857a06dc0482530ae3f3bef47e1f5f7c3122bf850bb7b57d0a637367 (27,089,816 bytes, built 2026-12-09 04:16:07 PST)
+
+$ cargo test --offline -p aitools-cli --test mcp_client_conformance
+  --> Cargo.toml:37:1
+   |
+37 | enigo = "0.3"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `enigo`
+warning: unused workspace dependency `xcap`
+  --> Cargo.toml:36:1
+   |
+36 | xcap = "0.3"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `xcap`
+warning: unused field `version` in `workspace.package`
+  --> Cargo.toml:18:1
+   |
+18 | version = "1.0.0"
+   | ^^^^^^^
+
+$ cargo test --offline -p aitools-cli   (per-target summaries; crate total 148 -> 153 over 19 targets)
+Running unittests src/lib.rs (target/debug/build/aitools-cli/024aad7c84ea0aaa/out/aitools_cli-024aad7c84ea0aaa)
+test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.19s
+Running unittests src/main.rs (target/debug/build/aitools-cli/c38a978e586ff838/out/aitools-c38a978e586ff838)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+Running tests/legacy_api_review.rs (target/debug/build/aitools-cli/abb75c20fa235136/out/legacy_api_review-abb75c20fa235136)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+Running tests/legacy_asar.rs (target/debug/build/aitools-cli/b6f423da8a64b818/out/legacy_asar-b6f423da8a64b818)
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+Running tests/legacy_import.rs (target/debug/build/aitools-cli/b8e4fc661f29040d/out/legacy_import-b8e4fc661f29040d)
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+Running tests/legacy_manifest_advisories.rs (target/debug/build/aitools-cli/3313fa80cffa45b4/out/legacy_manifest_advisories-3313fa80cffa45b4)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+Running tests/legacy_manifest_name.rs (target/debug/build/aitools-cli/b1044c80776dc412/out/legacy_manifest_name-b1044c80776dc412)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+Running tests/legacy_ztools_packages.rs (target/debug/build/aitools-cli/5d7f6218be0d2149/out/legacy_ztools_packages-5d7f6218be0d2149)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.48s
+Running tests/mcp_client_conformance.rs (target/debug/build/aitools-cli/d426af949cb3b389/out/mcp_client_conformance-d426af949cb3b389)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.79s
+Running tests/mcp_execution.rs (target/debug/build/aitools-cli/2bcfaa4e91874eec/out/mcp_execution-2bcfaa4e91874eec)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+Running tests/mcp_protocol.rs (target/debug/build/aitools-cli/8a5ecd78f8ea7330/out/mcp_protocol-8a5ecd78f8ea7330)
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+Running tests/migration_cli.rs (target/debug/build/aitools-cli/eeab4d691345b34b/out/migration_cli-eeab4d691345b34b)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+Running tests/offline_migration.rs (target/debug/build/aitools-cli/2e5f80a915c14104/out/offline_migration-2e5f80a915c14104)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.00s
+Running tests/offline_migration_boundaries.rs (target/debug/build/aitools-cli/c91620189f081669/out/offline_migration_boundaries-c91620189f081669)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.43s
+Running tests/relay_clip_sync.rs (target/debug/build/aitools-cli/f262c45d2374ad04/out/relay_clip_sync-f262c45d2374ad04)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+Running tests/relay_serve.rs (target/debug/build/aitools-cli/cd971dd7bc927c79/out/relay_serve-cd971dd7bc927c79)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+Running tests/ztools_export.rs (target/debug/build/aitools-cli/d072ee61a9c0fb00/out/ztools_export-d072ee61a9c0fb00)
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.54s
+Running tests/ztools_migration_cli.rs (target/debug/build/aitools-cli/4b48aaa30c50ad43/out/ztools_migration_cli-4b48aaa30c50ad43)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+Doc-tests aitools_cli
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

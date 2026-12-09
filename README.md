@@ -136,7 +136,7 @@ Example MCP client configuration:
 }
 ```
 
-The current `aitools mcp serve --transport stdio` slice supports `initialize`, `tools/list`, and `tools/call` for three real offline tools: `text.json_format`, `text.base64_encode`, and `text.base64_decode`. Calls pass through `PolicyGuard`; caller-supplied approval is not authorization, and unavailable executors never report success. Desktop approval, installed-plugin execution, `resources/read`, HTTP transport, and full protocol conformance remain pending. See [SPEC-009-R3a](docs/specs/SPEC-009-cli-mcp-skills-and-dsh.md).
+The `aitools mcp serve --transport stdio` slice serves both protocol generations: the 2026-07-28 shape (`server/discover`, per-request `params._meta`, `ping`, no handshake) and the 2025-11-25 shape (`initialize` negotiation), over newline-delimited frames with four distinct byte budgets and recovery after malformed or oversized input. `tools/list` and `tools/call` cover three real offline tools: `text.json_format`, `text.base64_encode`, and `text.base64_decode`. Calls pass through `PolicyGuard`; caller-supplied approval is not authorization, and unavailable executors never report success. The client-facing contract, the verification status of every item, and the reproduction commands live in [the external-Agent acceptance checklist](docs/verification/mcp-external-agent-acceptance.md); items marked `source-only` or `blocked` there are **not** verified. Desktop approval, installed-plugin execution, `resources/read`, Streamable HTTP transport and third-party client sessions (Claude Code / Codex / Gemini CLI / Cursor) remain pending. See [SPEC-009-R3a–R3c](docs/specs/SPEC-009-cli-mcp-skills-and-dsh.md).
 
 ### Consume External MCP Servers (`mcp_servers.json`)
 
@@ -159,7 +159,7 @@ The current `aitools mcp serve --transport stdio` slice supports `initialize`, `
 
 [文档索引](docs/README.md) · [节点进度与验证记录](docs/progress/README.md) · [Agent 执行底座路线](docs/design/agent-native-execution-roadmap.md)
 
-最新源码节点：[SPEC-009-R3b 有界 stdio 帧与显式协议版本合同](docs/progress/2026-12-09-09-r3b-stdio-framing.md)（基线 `e23647d`：任务 05 source-verified，CLI **130 → 148**、工作区 **525/0/0**、10 处单点变异全部致死）；上一节点为 [SPEC-017-R3j 审批到期边界收口](docs/progress/2026-12-09-08-r3j-deadline.md)（`e47e7ad`：Rust **507/0/0** 未变、renderer **77 → 80**）与[提交态全套验证复跑](docs/progress/2026-12-08-07-final-validation.md)（`50f6ef3`：6 回放 / 11 审计）。源码侧任务 01–03、05 已 source-verified，签名 WebKit、物理键盘/IME、wake/RSS 三项原生验收仍为 BLOCKED。
+最新源码节点：[SPEC-009-R3c 外部 Agent 验收清单落地](docs/progress/2026-12-09-10-r3c-acceptance.md)（基线 `f941d59`：任务 05 收口，验收清单 **29 automated / 4 source-only / 9 blocked**、CLI **148 → 153**、工作区 **530/0/0**、10 处单点变异全部致死、`mcp.rs` 未改动一个字节）；上一节点为 [SPEC-009-R3b 有界 stdio 帧与显式协议版本合同](docs/progress/2026-12-09-09-r3b-stdio-framing.md)（基线 `e23647d`：CLI **130 → 148**、工作区 **525/0/0**）与 [SPEC-017-R3j 审批到期边界收口](docs/progress/2026-12-09-08-r3j-deadline.md)（`e47e7ad`：Rust **507/0/0** 未变、renderer **77 → 80**）与[提交态全套验证复跑](docs/progress/2026-12-08-07-final-validation.md)（`50f6ef3`：6 回放 / 11 审计）。客户端接入顺序与逐项验证状态见[外部 Agent MCP 接入验收清单](docs/verification/mcp-external-agent-acceptance.md)。源码侧任务 01–03、05 已 source-verified；第三方 MCP 客户端实际联调，以及签名 WebKit、物理键盘/IME、wake/RSS 三项原生验收仍为 BLOCKED。
 
 ## Verification & Development Commands
 
