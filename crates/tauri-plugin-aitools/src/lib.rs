@@ -899,6 +899,7 @@ async fn submit_agent_prompt<R: Runtime>(
                 ev,
                 AgentStreamEvent::NodeCompleted { .. }
                     | AgentStreamEvent::NodeFailed { .. }
+                    | AgentStreamEvent::DependencyFailed { .. }
                     | AgentStreamEvent::Completed { .. }
             ) {
                 hitl_flag.store(false, Ordering::Relaxed);

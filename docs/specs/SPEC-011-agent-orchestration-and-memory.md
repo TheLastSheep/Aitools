@@ -1,7 +1,8 @@
 # SPEC-011: Ambient Context Stream, Multi-Tool DAG Orchestrator & Agent Memory
 
 - **Status:** Active
-- **Version:** 1.1.0
+- **Progress:** [2026-12-08 stage summary and remaining concurrency blockers](../progress/2026-12-08-00-stage-summary.md)
+- **Version:** 1.2.0
 - **Owner Crates:** `crates/aitools-ai`, `crates/aitools-core`
 
 ## 1. Ambient Context Envelope & Zero-Query Intent Anchoring
@@ -17,20 +18,22 @@
 - **SPEC-011-R4 (Parallel & Pipelined Scheduling):** Independent tool nodes at the same topological depth MUST execute concurrently via `tokio::task::JoinSet`. Dependent nodes receive upstream JSON outputs (`_upstream` map and `$node.<step_id>.output.<field>` interpolation).
 - **SPEC-011-R5 (Suspend-and-Resume HITL Gate):** When a DAG node targets a `Tier1StateMutating` or `Tier2DestructiveOrExternal` tool (`SPEC-007-R7`):
   1. The executor MUST suspend that branch on a `tokio::sync::oneshot` channel with a `120 s` user-approval timeout.
-  2. Emit an `HitlSuspended` event over the active `tauri::ipc::Channel`.
-  3. Resume execution immediately upon approval, or abort downstream dependent nodes cleanly upon rejection/timeout.
+  2. Emit an `HitlSuspended` event over the active `tauri::ipc::Channel`. The event MUST carry the host's `timeout_ms` confirmation window so the renderer can calculate a local deadline without embedding the timeout separately.
+  3. Resume execution immediately upon approval. On rejection, timeout, dropped channel, or policy rejection, emit a terminal `NodeFailed` event for the blocked node, cancel the still-pending sibling tasks in the current topological batch, emit `DependencyFailed` for every unrun descendant, and only then return the HITL error. Previously completed node events and outputs remain part of the turn. Traceability: `spec_011_r5_deny_marks_step_failed_and_skips_dependents`, `spec_011_r5_timeout_marks_step_failed` and `spec_011_r5_completed_safe_result_survives_later_denial`.
 
 ## 3. Tiered Agent Memory & Workflow Solidification
 
 - **SPEC-011-R6 (Session Scratchpad):** Active agent sessions maintain a bounded `SessionScratchpad` persisted in LMDB (`agent_memory` namespace).
 - **SPEC-011-R7 (Workflow Macro Solidification):** Completed multi-tool DAGs MUST be serializable into deterministic `WorkflowMacro` records in LMDB (`agent_memory` namespace) and indexed directly into `SPEC-005` hybrid search (`to_feature_entry`) and `SKILL.md` (`to_skill_markdown`).
 
-## 4. Implementation & Verification Status (Updated 2026-11-19)
+## 4. Implementation & Verification Status (Updated 2026-12-08)
 
 - **Status:** Implemented and verified across `crates/aitools-ai` and `crates/aitools-core`:
   - `SPEC-011-R1` / `R2`: `ContextEnvelope` & `suggest_zero_query_actions` — verified by `spec_011_r1_classifies_context_and_returns_top_3_suggestions` (`crates/aitools-ai/src/context_fusion.rs`).
-  - `SPEC-011-R3`–`R5`: `execute_dag` (`MAX_DAG_NODES = 8`, `MAX_DAG_DEPTH = 4`, `$node.<step_id>.output.<field>` interpolation, `JoinSet`, `HitlBroker` `120s` `oneshot`) + SSE streaming client `stream.rs` (`parse_openai_sse_line`, `stream_openai_chat`) — verified by `spec_011_r2_executes_parallel_dag_and_suspends_on_hitl`, `spec_011_r3_and_r4_enforces_bounds_and_interpolates_jsonpath` (`crates/aitools-ai/src/planner.rs`), and `spec_007_r3_parses_streaming_sse_tokens_and_tool_calls` (`crates/aitools-ai/src/stream.rs`).
+  - `SPEC-011-R3`–`R5`: `execute_dag` (`MAX_DAG_NODES = 8`, `MAX_DAG_DEPTH = 4`, `$node.<step_id>.output.<field>` interpolation, `JoinSet`, `HitlBroker` `120s` `oneshot`) + SSE streaming client `stream.rs` (`parse_openai_sse_line`, `stream_openai_chat`) — verified by `spec_011_r2_executes_parallel_dag_and_suspends_on_hitl`, `spec_011_r5_hitl_event_carries_confirmation_timeout`, `spec_011_r5_deny_marks_step_failed_and_skips_dependents`, `spec_011_r5_timeout_marks_step_failed`, `spec_011_r5_completed_safe_result_survives_later_denial`, `spec_011_r3_and_r4_enforces_bounds_and_interpolates_jsonpath` (`crates/aitools-ai/src/planner.rs`), and `spec_007_r3_parses_streaming_sse_tokens_and_tool_calls` (`crates/aitools-ai/src/stream.rs`).
   - `SPEC-011-R6` / `R7`: `StorageEngine` `agent_memory` (`SessionScratchpad`, `WorkflowMacro`) — verified by `spec_011_r3_persists_agent_memory_and_workflow_macros` (`crates/aitools-core/src/storage.rs`).
+
+- **R5 terminal events (2026-12-08):** `execute_dag` now ends a halted turn with `DagEvent::NodeFailed` for the blocked step and for every sibling task abandoned by `JoinSet::abort_all`, followed by `DagEvent::DependencyFailed { node_id, blocked_by }` for each unrun descendant, before returning `AiError::HitlDenied`. Completed `node_completed` events stay in the stream. `crates/aitools-ai/Cargo.toml` gained the `tokio` `time` + `test-util` dev features so the `120 s` window is verified with `#[tokio::test(start_paused = true)]` instead of real waiting. Renderer-side consumption of these events is `SPEC-017-R3k`.
 
 - **R2a baseline (2026-11-19):** `cargo run --offline --release -p aitools-ai --example wake_suggestions` measures the production recommendation function, including classification and action allocation, on synthetic in-memory inputs. Three runs (512 samples per case per run) placed a 64 KiB, 3,855-key JSON object at **498–518 µs P50** and **536–1,508 µs P99**, and the same object with an invalid last number at **569–582 µs P50** and **609–837 µs P99**. `serde_json::Value` constructs and drops map entries even though only validity is used. This baseline does not include OS reads, IPC, focus or visible frames.
 

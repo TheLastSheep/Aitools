@@ -192,9 +192,12 @@ export type DagEvent =
         tool_name: string;
         risk_tier: RiskTier | string;
         arguments: unknown;
+        timeout_ms?: number;
       };
     }
-  | { node_completed: { node_id: string; output: unknown } };
+  | { node_completed: { node_id: string; output: unknown } }
+  | { node_failed: { node_id: string; reason: string } }
+  | { dependency_failed: { node_id: string; blocked_by: string } };
 
 export type AgentStreamEvent =
   | { token: { text: string } }
@@ -206,10 +209,12 @@ export type AgentStreamEvent =
         tool_name: string;
         risk_tier: RiskTier | string;
         arguments: unknown;
+        timeout_ms?: number;
       };
     }
   | { node_completed: { node_id: string; output: unknown } }
   | { node_failed: { node_id: string; error: string } }
+  | { dependency_failed: { node_id: string; blocked_by: string } }
   | { completed: { final_text: string; trace_id: string } }
   | { error: { message: string } };
 

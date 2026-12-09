@@ -58,10 +58,21 @@ pub enum DagEvent {
         tool_name: String,
         risk_tier: RiskTier,
         arguments: Value,
+        timeout_ms: u64,
     },
     NodeCompleted {
         node_id: String,
         output: Value,
+    },
+    /// Terminal failure for a node that halted the turn (`SPEC-011-R5`).
+    NodeFailed {
+        node_id: String,
+        reason: String,
+    },
+    /// Terminal marker for a node that never ran because an ancestor failed (`SPEC-011-R5`).
+    DependencyFailed {
+        node_id: String,
+        blocked_by: String,
     },
 }
 
@@ -137,6 +148,7 @@ where
 
         let mut outputs: HashMap<String, Value> = HashMap::with_capacity(plan.nodes.len());
         let mut completed: HashSet<String> = HashSet::with_capacity(plan.nodes.len());
+        let mut started: HashSet<String> = HashSet::with_capacity(plan.nodes.len());
         let remaining: Vec<DagNode> = plan.nodes.clone();
         let mut depth = 0usize;
 
@@ -162,76 +174,118 @@ where
             }
 
             let mut join_set = JoinSet::new();
-            for mut node in ready {
-                interpolate_variables(&mut node.arguments, &outputs);
-                let upstream = collect_upstream(&node.depends_on, &outputs);
-                if !upstream.is_null() {
-                    inject_upstream(&mut node.arguments, upstream);
-                }
+            let halt: Option<(String, String, AiError)> = 'batch: {
+                for mut node in ready {
+                    interpolate_variables(&mut node.arguments, &outputs);
+                    let upstream = collect_upstream(&node.depends_on, &outputs);
+                    if !upstream.is_null() {
+                        inject_upstream(&mut node.arguments, upstream);
+                    }
 
-                on_event(DagEvent::NodeStarted {
-                    node_id: node.id.clone(),
-                    tool_name: node.tool_name.clone(),
-                });
-
-                if let GateDecision::RequireSessionApproval { .. }
-                | GateDecision::RequireExplicitApproval { .. } = guard.evaluate(
-                    &node.tool_name,
-                    node.risk_tier,
-                    &node.id,
-                    &node.arguments,
-                    false,
-                ) {
-                    let rx = hitl_broker.register(&node.id);
-                    on_event(DagEvent::HitlSuspended {
+                    on_event(DagEvent::NodeStarted {
                         node_id: node.id.clone(),
                         tool_name: node.tool_name.clone(),
-                        risk_tier: node.risk_tier,
-                        arguments: node.arguments.clone(),
                     });
-                    let resolution = tokio::time::timeout(HITL_TIMEOUT, rx)
-                        .await
-                        .map_err(|_| AiError::HitlDenied {
-                            tool: node.tool_name.clone(),
-                            reason: "HITL confirmation timed out after 120s".into(),
-                        })?
-                        .map_err(|_| AiError::HitlDenied {
-                            tool: node.tool_name.clone(),
-                            reason: "HITL channel closed before user decision".into(),
-                        })?;
-                    match resolution {
-                        HitlResolution::ApproveOnce => {}
-                        HitlResolution::ApproveSession => {
-                            if node.risk_tier == RiskTier::Tier2DestructiveOrExternal {
-                                return Err(AiError::HitlDenied {
-                                    tool: node.tool_name,
-                                    reason: "Tier-2 tools strictly require per-call ApproveOnce"
-                                        .into(),
-                                });
-                            }
-                            guard.approve_for_session(&node.tool_name);
-                        }
-                        HitlResolution::Deny => {
-                            return Err(AiError::HitlDenied {
-                                tool: node.tool_name,
-                                reason: "denied by user".into(),
-                            });
+                    started.insert(node.id.clone());
+
+                    if let GateDecision::RequireSessionApproval { .. }
+                    | GateDecision::RequireExplicitApproval { .. } = guard.evaluate(
+                        &node.tool_name,
+                        node.risk_tier,
+                        &node.id,
+                        &node.arguments,
+                        false,
+                    ) {
+                        let rx = hitl_broker.register(&node.id);
+                        on_event(DagEvent::HitlSuspended {
+                            node_id: node.id.clone(),
+                            tool_name: node.tool_name.clone(),
+                            risk_tier: node.risk_tier,
+                            arguments: node.arguments.clone(),
+                            timeout_ms: HITL_TIMEOUT.as_millis().try_into().unwrap_or(u64::MAX),
+                        });
+                        let resolution = match tokio::time::timeout(HITL_TIMEOUT, rx).await {
+                            Err(_) => Err(AiError::HitlDenied {
+                                tool: node.tool_name.clone(),
+                                reason: "HITL confirmation timed out after 120s".into(),
+                            }),
+                            Ok(Err(_)) => Err(AiError::HitlDenied {
+                                tool: node.tool_name.clone(),
+                                reason: "HITL channel closed before user decision".into(),
+                            }),
+                            Ok(Ok(resolution)) => match resolution {
+                                HitlResolution::ApproveOnce => Ok(()),
+                                HitlResolution::ApproveSession => {
+                                    if node.risk_tier == RiskTier::Tier2DestructiveOrExternal {
+                                        Err(AiError::HitlDenied {
+                                            tool: node.tool_name.clone(),
+                                            reason:
+                                                "Tier-2 tools strictly require per-call ApproveOnce"
+                                                    .into(),
+                                        })
+                                    } else {
+                                        guard.approve_for_session(&node.tool_name);
+                                        Ok(())
+                                    }
+                                }
+                                HitlResolution::Deny => Err(AiError::HitlDenied {
+                                    tool: node.tool_name.clone(),
+                                    reason: "denied by user".into(),
+                                }),
+                            },
+                        };
+                        if let Err(err) = resolution {
+                            let reason = match &err {
+                                AiError::HitlDenied { reason, .. } => reason.clone(),
+                                other => other.to_string(),
+                            };
+                            break 'batch Some((node.id.clone(), reason, err));
                         }
                     }
-                }
 
-                let exec = Arc::clone(&executor);
-                let node_id = node.id.clone();
-                let tool_name = node.tool_name.clone();
-                let args = node.arguments.clone();
-                join_set.spawn(async move {
-                    let value = exec(tool_name, args).await?;
-                    Ok::<(String, Value), AiError>((node_id, value))
-                });
+                    let exec = Arc::clone(&executor);
+                    let node_id = node.id.clone();
+                    let tool_name = node.tool_name.clone();
+                    let args = node.arguments.clone();
+                    join_set.spawn(async move {
+                        match exec(tool_name, args).await {
+                            Ok(value) => Ok::<(String, Value), (String, AiError)>((node_id, value)),
+                            Err(err) => Err((node_id, err)),
+                        }
+                    });
+                }
+                None
+            };
+
+            if let Some((origin_id, reason, err)) = halt {
+                join_set.abort_all();
+                while join_set.join_next().await.is_some() {}
+                emit_terminal_failures(
+                    plan,
+                    &completed,
+                    &started,
+                    &[(origin_id.clone(), reason.clone())],
+                    &format!("aborted after step '{origin_id}' was denied or cancelled"),
+                    &mut on_event,
+                );
+                return Err(err);
             }
 
+            let mut node_errors: Vec<(String, String)> = Vec::new();
+            let mut provider_error: Option<AiError> = None;
             while let Some(res) = join_set.join_next().await {
-                let (node_id, out) = res.map_err(|e| AiError::Provider(e.to_string()))??;
+                let (node_id, out) = match res {
+                    Ok(Ok(pair)) => pair,
+                    Ok(Err((failed_id, err))) => {
+                        node_errors.push((failed_id, err.to_string()));
+                        provider_error = Some(err);
+                        continue;
+                    }
+                    Err(join_err) => {
+                        provider_error = Some(AiError::Provider(join_err.to_string()));
+                        continue;
+                    }
+                };
                 on_event(DagEvent::NodeCompleted {
                     node_id: node_id.clone(),
                     output: out.clone(),
@@ -239,12 +293,106 @@ where
                 completed.insert(node_id.clone());
                 outputs.insert(node_id, out);
             }
+
+            if let Some(err) = provider_error {
+                join_set.abort_all();
+                while join_set.join_next().await.is_some() {}
+                let reason = err.to_string();
+                let mut failures: Vec<(String, String)> = node_errors;
+                if failures.is_empty() {
+                    for node in plan
+                        .nodes
+                        .iter()
+                        .filter(|n| started.contains(&n.id) && !completed.contains(&n.id))
+                    {
+                        failures.push((node.id.clone(), reason.clone()));
+                    }
+                }
+                let origin = failures
+                    .first()
+                    .map_or_else(|| "task".to_string(), |(id, _)| id.clone());
+                emit_terminal_failures(
+                    plan,
+                    &completed,
+                    &started,
+                    &failures,
+                    &format!("aborted after step '{origin}' failed"),
+                    &mut on_event,
+                );
+                return Err(err);
+            }
         }
 
         Ok(outputs)
     }
     .instrument(span)
     .await
+}
+
+/// Emits the terminal `node_failed` / `dependency_failed` events for a halted turn
+/// (`SPEC-011-R5`). Already completed steps keep their `node_completed` events.
+fn emit_terminal_failures<E: FnMut(DagEvent) + Send>(
+    plan: &DagPlan,
+    completed: &HashSet<String>,
+    started: &HashSet<String>,
+    failures: &[(String, String)],
+    aborted_reason: &str,
+    on_event: &mut E,
+) {
+    let mut failed: HashSet<String> = HashSet::with_capacity(failures.len() + 1);
+    for (node_id, reason) in failures {
+        if failed.insert(node_id.clone()) {
+            on_event(DagEvent::NodeFailed {
+                node_id: node_id.clone(),
+                reason: reason.clone(),
+            });
+        }
+    }
+    let aborted: Vec<String> = plan
+        .nodes
+        .iter()
+        .filter(|n| {
+            started.contains(&n.id) && !completed.contains(&n.id) && !failed.contains(&n.id)
+        })
+        .map(|n| n.id.clone())
+        .collect();
+    for node_id in aborted {
+        failed.insert(node_id.clone());
+        on_event(DagEvent::NodeFailed {
+            node_id,
+            reason: aborted_reason.to_string(),
+        });
+    }
+
+    let mut blocked: Vec<(String, String)> = Vec::new();
+    let mut frontier: Vec<String> = failed.iter().cloned().collect();
+    loop {
+        let mut next: Vec<String> = Vec::new();
+        for node in &plan.nodes {
+            if completed.contains(&node.id) || failed.contains(&node.id) {
+                continue;
+            }
+            for dep in &node.depends_on {
+                if frontier.iter().any(|f| f == dep) {
+                    failed.insert(node.id.clone());
+                    blocked.push((node.id.clone(), dep.clone()));
+                    next.push(node.id.clone());
+                    break;
+                }
+            }
+        }
+        if next.is_empty() {
+            break;
+        }
+        frontier = next;
+    }
+
+    for (node_id, blocked_by) in blocked {
+        on_event(DagEvent::DependencyFailed {
+            node_id,
+            blocked_by,
+        });
+    }
 }
 
 fn collect_upstream(deps: &[String], outputs: &HashMap<String, Value>) -> Value {
@@ -346,6 +494,8 @@ pub enum AgentStreamEvent {
         risk_tier: RiskTier,
         /// Tool call arguments shown in the HITL prompt.
         arguments: Value,
+        /// Confirmation window advertised to the renderer in milliseconds.
+        timeout_ms: u64,
     },
     /// A DAG tool node finished successfully.
     NodeCompleted {
@@ -360,6 +510,13 @@ pub enum AgentStreamEvent {
         node_id: String,
         /// Error explanation.
         error: String,
+    },
+    /// A DAG tool node never ran because an ancestor failed.
+    DependencyFailed {
+        /// Skipped node identifier.
+        node_id: String,
+        /// Failed ancestor that blocked this node.
+        blocked_by: String,
     },
     /// Final stream completion marker.
     Completed {
@@ -581,7 +738,7 @@ where
                 nodes,
             };
             let dag_cb = Arc::clone(&on_event);
-            let completed_nodes = execute_dag(
+            let completed_nodes = match execute_dag(
                 &plan,
                 guard,
                 hitl_broker,
@@ -592,7 +749,16 @@ where
                 },
                 executor,
             )
-            .await?;
+            .await
+            {
+                Ok(out) => out,
+                Err(err) => {
+                    emit(AgentStreamEvent::Error {
+                        message: err.to_string(),
+                    });
+                    return Err(err);
+                }
+            };
 
             let summary_prompt = format!(
                 "User request: {sanitized_prompt}\nTool outputs JSON: {}",
@@ -697,15 +863,28 @@ fn map_dag_event(ev: DagEvent) -> AgentStreamEvent {
             tool_name,
             risk_tier,
             arguments,
+            timeout_ms,
         } => AgentStreamEvent::HitlSuspended {
             node_id,
             tool_name,
             risk_tier,
             arguments,
+            timeout_ms,
         },
         DagEvent::NodeCompleted { node_id, output } => {
             AgentStreamEvent::NodeCompleted { node_id, output }
         }
+        DagEvent::NodeFailed { node_id, reason } => AgentStreamEvent::NodeFailed {
+            node_id,
+            error: reason,
+        },
+        DagEvent::DependencyFailed {
+            node_id,
+            blocked_by,
+        } => AgentStreamEvent::DependencyFailed {
+            node_id,
+            blocked_by,
+        },
     }
 }
 
@@ -929,6 +1108,276 @@ mod tests {
         assert!(events.lock().expect("events").iter().any(
             |e| matches!(e, DagEvent::HitlSuspended { node_id, .. } if node_id == "write_out")
         ));
+    }
+
+    #[tokio::test]
+    async fn spec_011_r5_hitl_event_carries_confirmation_timeout() {
+        let plan = DagPlan {
+            trace_id: "agent-timeout".into(),
+            nodes: vec![DagNode {
+                id: "write_out".into(),
+                tool_name: "os.clipboard.write".into(),
+                risk_tier: RiskTier::Tier1StateMutating,
+                arguments: json!({ "text": "done" }),
+                depends_on: vec![],
+            }],
+        };
+        let broker = Arc::new(HitlBroker::new());
+        let broker_trigger = Arc::clone(&broker);
+        let event = Arc::new(Mutex::new(None));
+        let event_cb = Arc::clone(&event);
+
+        let result = execute_dag(
+            &plan,
+            Arc::new(PolicyGuard::new()),
+            broker,
+            move |ev| {
+                if let DagEvent::HitlSuspended {
+                    ref node_id,
+                    timeout_ms,
+                    ..
+                } = ev
+                {
+                    event_cb.lock().expect("event").replace(ev.clone());
+                    assert!(broker_trigger.resolve(node_id, HitlResolution::ApproveOnce));
+                    assert_eq!(timeout_ms, 120_000);
+                }
+            },
+            Arc::new(|tool, args| -> ToolExecFuture {
+                Box::pin(async move { Ok(json!({ "tool": tool, "args": args })) })
+            }),
+        )
+        .await
+        .expect("approved HITL node should complete");
+
+        assert!(result.contains_key("write_out"));
+        let suspended = event.lock().expect("event").take().expect("HITL event");
+        let mapped = map_dag_event(suspended);
+        assert!(matches!(
+            mapped,
+            AgentStreamEvent::HitlSuspended {
+                timeout_ms: 120_000,
+                ..
+            }
+        ));
+    }
+
+    #[tokio::test]
+    async fn spec_011_r5_deny_marks_step_failed_and_skips_dependents() {
+        let plan = DagPlan {
+            trace_id: "agent-hitl-deny".into(),
+            nodes: vec![
+                DagNode {
+                    id: "safe".into(),
+                    tool_name: "os.clipboard.read".into(),
+                    risk_tier: RiskTier::Tier0ReadOnly,
+                    arguments: json!({}),
+                    depends_on: vec![],
+                },
+                DagNode {
+                    id: "gated".into(),
+                    tool_name: "os.clipboard.write".into(),
+                    risk_tier: RiskTier::Tier1StateMutating,
+                    arguments: json!({ "text": "done" }),
+                    depends_on: vec!["safe".into()],
+                },
+                DagNode {
+                    id: "after".into(),
+                    tool_name: "os.files.find".into(),
+                    risk_tier: RiskTier::Tier0ReadOnly,
+                    arguments: json!({}),
+                    depends_on: vec!["gated".into()],
+                },
+            ],
+        };
+        let broker = Arc::new(HitlBroker::new());
+        let broker_trigger = Arc::clone(&broker);
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let events_cb = Arc::clone(&events);
+
+        let err = execute_dag(
+            &plan,
+            Arc::new(PolicyGuard::new()),
+            broker,
+            move |ev| {
+                if let DagEvent::HitlSuspended { ref node_id, .. } = ev {
+                    assert!(broker_trigger.resolve(node_id, HitlResolution::Deny));
+                }
+                events_cb.lock().expect("events").push(ev);
+            },
+            Arc::new(|tool, args| -> ToolExecFuture {
+                Box::pin(async move { Ok(json!({ "tool": tool, "args": args })) })
+            }),
+        )
+        .await
+        .expect_err("a denied HITL node must end the turn");
+
+        assert!(matches!(
+            err,
+            AiError::HitlDenied { ref reason, .. } if reason == "denied by user"
+        ));
+        let recorded = events.lock().expect("events");
+        let kinds: Vec<String> = recorded
+            .iter()
+            .map(|e| match e {
+                DagEvent::NodeStarted { .. } => "node_started".into(),
+                DagEvent::HitlSuspended { .. } => "hitl_suspended".into(),
+                DagEvent::NodeCompleted { .. } => "node_completed".into(),
+                DagEvent::NodeFailed { .. } => "node_failed".into(),
+                DagEvent::DependencyFailed { .. } => "dependency_failed".into(),
+            })
+            .collect();
+        assert_eq!(
+            kinds,
+            vec![
+                "node_started",
+                "node_completed",
+                "node_started",
+                "hitl_suspended",
+                "node_failed",
+                "dependency_failed"
+            ]
+        );
+        assert!(recorded
+            .iter()
+            .any(|e| matches!(e, DagEvent::NodeFailed { node_id, reason }
+                if node_id == "gated" && reason == "denied by user")));
+        assert!(recorded.iter().any(
+            |e| matches!(e, DagEvent::DependencyFailed { node_id, blocked_by }
+                if node_id == "after" && blocked_by == "gated")
+        ));
+        assert!(!recorded
+            .iter()
+            .any(|e| matches!(e, DagEvent::NodeStarted { node_id, .. } if node_id == "after")));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn spec_011_r5_timeout_marks_step_failed() {
+        let plan = DagPlan {
+            trace_id: "agent-hitl-timeout".into(),
+            nodes: vec![
+                DagNode {
+                    id: "gated".into(),
+                    tool_name: "os.clipboard.write".into(),
+                    risk_tier: RiskTier::Tier1StateMutating,
+                    arguments: json!({ "text": "done" }),
+                    depends_on: vec![],
+                },
+                DagNode {
+                    id: "after".into(),
+                    tool_name: "os.files.find".into(),
+                    risk_tier: RiskTier::Tier0ReadOnly,
+                    arguments: json!({}),
+                    depends_on: vec!["gated".into()],
+                },
+            ],
+        };
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let events_cb = Arc::clone(&events);
+
+        let err = execute_dag(
+            &plan,
+            Arc::new(PolicyGuard::new()),
+            Arc::new(HitlBroker::new()),
+            move |ev| {
+                events_cb.lock().expect("events").push(ev);
+            },
+            Arc::new(|tool, args| -> ToolExecFuture {
+                Box::pin(async move { Ok(json!({ "tool": tool, "args": args })) })
+            }),
+        )
+        .await
+        .expect_err("an unanswered HITL confirmation must time out");
+
+        assert!(
+            matches!(err, AiError::HitlDenied { ref reason, .. } if reason.contains("timed out")),
+            "unexpected error: {err:?}"
+        );
+        let recorded = events.lock().expect("events");
+        assert!(recorded
+            .iter()
+            .any(|e| matches!(e, DagEvent::NodeFailed { node_id, reason }
+                if node_id == "gated" && reason.contains("timed out"))));
+        assert!(recorded.iter().any(
+            |e| matches!(e, DagEvent::DependencyFailed { node_id, blocked_by }
+                if node_id == "after" && blocked_by == "gated")
+        ));
+        assert!(!recorded
+            .iter()
+            .any(|e| matches!(e, DagEvent::NodeStarted { node_id, .. } if node_id == "after")));
+    }
+
+    #[tokio::test]
+    async fn spec_011_r5_completed_safe_result_survives_later_denial() {
+        let plan = DagPlan {
+            trace_id: "agent-hitl-surviving-completions".into(),
+            nodes: vec![
+                DagNode {
+                    id: "safe_1".into(),
+                    tool_name: "os.clipboard.read".into(),
+                    risk_tier: RiskTier::Tier0ReadOnly,
+                    arguments: json!({}),
+                    depends_on: vec![],
+                },
+                DagNode {
+                    id: "safe_2".into(),
+                    tool_name: "os.files.find".into(),
+                    risk_tier: RiskTier::Tier0ReadOnly,
+                    arguments: json!({ "query": "spec" }),
+                    depends_on: vec![],
+                },
+                DagNode {
+                    id: "gated".into(),
+                    tool_name: "os.clipboard.write".into(),
+                    risk_tier: RiskTier::Tier1StateMutating,
+                    arguments: json!({ "text": "done" }),
+                    depends_on: vec!["safe_1".into(), "safe_2".into()],
+                },
+            ],
+        };
+        let broker = Arc::new(HitlBroker::new());
+        let broker_trigger = Arc::clone(&broker);
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let events_cb = Arc::clone(&events);
+
+        let err = execute_dag(
+            &plan,
+            Arc::new(PolicyGuard::new()),
+            broker,
+            move |ev| {
+                if let DagEvent::HitlSuspended { ref node_id, .. } = ev {
+                    assert!(broker_trigger.resolve(node_id, HitlResolution::Deny));
+                }
+                events_cb.lock().expect("events").push(ev);
+            },
+            Arc::new(|tool, args| -> ToolExecFuture {
+                Box::pin(async move { Ok(json!({ "tool": tool, "args": args })) })
+            }),
+        )
+        .await
+        .expect_err("a denied HITL node must end the turn");
+
+        assert!(matches!(err, AiError::HitlDenied { .. }));
+        let recorded = events.lock().expect("events");
+        for completed_id in ["safe_1", "safe_2"] {
+            assert!(
+                recorded.iter().any(|e| matches!(
+                    e,
+                    DagEvent::NodeCompleted { node_id, .. } if node_id == completed_id
+                )),
+                "{completed_id} must keep its completed event"
+            );
+            assert!(
+                !recorded.iter().any(|e| matches!(
+                    e,
+                    DagEvent::NodeFailed { node_id, .. } if node_id == completed_id
+                )),
+                "{completed_id} must not be rewritten as failed"
+            );
+        }
+        assert!(recorded
+            .iter()
+            .any(|e| matches!(e, DagEvent::NodeFailed { node_id, .. } if node_id == "gated")));
     }
 
     #[tokio::test]

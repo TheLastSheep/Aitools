@@ -94,6 +94,10 @@ export function isTier2Risk(riskTier: string | undefined): boolean {
   return normalized.includes("tier2") || normalized.includes("destructive");
 }
 
+const DEFAULT_HITL_TIMEOUT_MS = 120_000;
+
+type HitlDecision = "approve_once" | "approve_session" | "deny";
+
 export function createLauncherStore() {
   let dshStandalone = $state(isDshRoute());
   let mode = $state<LauncherMode>("search");
@@ -190,7 +194,10 @@ export function createLauncherStore() {
     toolName: string;
     riskTier: string;
     arguments: unknown;
+    expiresAt: number;
   } | null>(null);
+  let hitlDecision = $state<HitlDecision | null>(null);
+  let hitlIsResolving = $state(false);
 
   // DSH, Settings & Fault Injection state
   let dshOpen = $state(false);
@@ -594,12 +601,10 @@ export function createLauncherStore() {
   }
 
   function exitAgentToSearch() {
+    // SPEC-017-R3j: returning to the launcher intentionally preserves the
+    // running Agent turn and its pending HITL deadline.
     changeMode("search");
     enteredAgentByAt = false;
-    pendingHitl = null;
-    if (agentStatus === "streaming" || agentStatus === "waiting_hitl") {
-      agentStatus = "idle";
-    }
   }
 
   /** Returns to search immediately and retires the exact host session in the background. */
@@ -908,6 +913,91 @@ export function createLauncherStore() {
     await hideMainWindow();
   }
 
+  function remainingHitlSeconds(now = Date.now()): number {
+    if (!pendingHitl) return 0;
+    return Math.max(0, Math.ceil((pendingHitl.expiresAt - now) / 1000));
+  }
+
+  function clearHitlState(): void {
+    pendingHitl = null;
+    hitlDecision = null;
+    hitlIsResolving = false;
+  }
+
+  function expireHitl(): boolean {
+    if (!pendingHitl || Date.now() < pendingHitl.expiresAt) return false;
+    clearHitlState();
+    agentStatus = "error";
+    agentError = "Confirmation expired before the action was approved.";
+    return true;
+  }
+
+  function applyAgentStreamEvent(ev: AgentStreamEvent): void {
+    if ("token" in ev) {
+      agentResponse += ev.token.text;
+      return;
+    }
+    if ("node_started" in ev) {
+      dagEvents = [...dagEvents, { node_started: ev.node_started }];
+      return;
+    }
+    if ("hitl_suspended" in ev) {
+      const timeoutMs = Number(ev.hitl_suspended.timeout_ms);
+      const boundedTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0
+        ? Math.min(timeoutMs, 300_000)
+        : DEFAULT_HITL_TIMEOUT_MS;
+      dagEvents = [...dagEvents, { hitl_suspended: ev.hitl_suspended }];
+      pendingHitl = {
+        nodeId: ev.hitl_suspended.node_id,
+        toolName: ev.hitl_suspended.tool_name,
+        riskTier: String(ev.hitl_suspended.risk_tier),
+        arguments: ev.hitl_suspended.arguments,
+        expiresAt: Date.now() + boundedTimeout,
+      };
+      hitlDecision = null;
+      agentStatus = "waiting_hitl";
+      agentError = null;
+      return;
+    }
+    if ("node_completed" in ev) {
+      dagEvents = [...dagEvents, { node_completed: ev.node_completed }];
+      if (pendingHitl?.nodeId === ev.node_completed.node_id) {
+        clearHitlState();
+        agentStatus = "streaming";
+      }
+      return;
+    }
+    if ("node_failed" in ev) {
+      dagEvents = [
+        ...dagEvents,
+        { node_failed: { node_id: ev.node_failed.node_id, reason: ev.node_failed.error } },
+      ];
+      clearHitlState();
+      agentError = `Step ${ev.node_failed.node_id} failed: ${ev.node_failed.error}`;
+      agentStatus = "error";
+      return;
+    }
+    if ("dependency_failed" in ev) {
+      dagEvents = [...dagEvents, { dependency_failed: ev.dependency_failed }];
+      if (pendingHitl?.nodeId === ev.dependency_failed.node_id) clearHitlState();
+      agentStatus = "error";
+      return;
+    }
+    if ("completed" in ev) {
+      clearHitlState();
+      if (!agentResponse && ev.completed.final_text) {
+        agentResponse = ev.completed.final_text;
+      }
+      agentStatus = "done";
+      return;
+    }
+    if ("error" in ev) {
+      if (pendingHitl?.nodeId) clearHitlState();
+      agentError = ev.error.message;
+      agentStatus = "error";
+    }
+  }
+
   async function submitAgentTurn(overridePrompt?: string) {
     const promptText = (overridePrompt ?? query).trim();
     const effectiveChips: ContextChip[] = [
@@ -929,40 +1019,7 @@ export function createLauncherStore() {
     agentResponse = "";
     agentError = null;
     dagEvents = [];
-    pendingHitl = null;
-
-    const handleStreamEvent = (ev: AgentStreamEvent) => {
-      if ("token" in ev) {
-        agentResponse += ev.token.text;
-      } else if ("node_started" in ev) {
-        dagEvents = [...dagEvents, { node_started: ev.node_started }];
-      } else if ("hitl_suspended" in ev) {
-        dagEvents = [...dagEvents, { hitl_suspended: ev.hitl_suspended }];
-        pendingHitl = {
-          nodeId: ev.hitl_suspended.node_id,
-          toolName: ev.hitl_suspended.tool_name,
-          riskTier: String(ev.hitl_suspended.risk_tier),
-          arguments: ev.hitl_suspended.arguments,
-        };
-        agentStatus = "waiting_hitl";
-      } else if ("node_completed" in ev) {
-        dagEvents = [...dagEvents, { node_completed: ev.node_completed }];
-        if (pendingHitl?.nodeId === ev.node_completed.node_id) {
-          pendingHitl = null;
-          agentStatus = "streaming";
-        }
-      } else if ("node_failed" in ev) {
-        agentError = `Step ${ev.node_failed.node_id} failed: ${ev.node_failed.error}`;
-      } else if ("completed" in ev) {
-        if (!agentResponse && ev.completed.final_text) {
-          agentResponse = ev.completed.final_text;
-        }
-        agentStatus = "done";
-      } else if ("error" in ev) {
-        agentError = ev.error.message;
-        agentStatus = "error";
-      }
-    };
+    clearHitlState();
 
     try {
       const result = await submitAgentPrompt(
@@ -972,7 +1029,7 @@ export function createLauncherStore() {
           chips: effectiveChips,
           profile: agentProfile,
         },
-        handleStreamEvent,
+        applyAgentStreamEvent,
       );
       if (!agentResponse && result.final_text) {
         agentResponse = result.final_text;
@@ -981,6 +1038,7 @@ export function createLauncherStore() {
         agentStatus = "done";
       }
     } catch (err) {
+      clearHitlState();
       agentError = err instanceof Error ? err.message : String(err);
       agentStatus = "error";
     }
@@ -1055,22 +1113,36 @@ export function createLauncherStore() {
     }
   }
 
-  async function approveHitl(resolution: "approve_once" | "approve_session" | "deny") {
-    if (!pendingHitl) return;
+  async function resolveHitl(resolution: HitlDecision): Promise<boolean> {
+    if (!pendingHitl || hitlDecision || hitlIsResolving) return false;
+    if (expireHitl()) return false;
     if (resolution === "approve_session" && isTier2Risk(pendingHitl.riskTier)) {
-      return;
+      return false;
     }
+
     const nodeId = pendingHitl.nodeId;
-    pendingHitl = null;
-    agentStatus = resolution === "deny" ? "error" : "streaming";
-    if (resolution === "deny") {
-      agentError = "Action denied by user.";
-    }
+    hitlDecision = resolution;
+    hitlIsResolving = true;
     try {
-      await resolveHitlStep(nodeId, resolution);
+      const accepted = await resolveHitlStep(nodeId, resolution);
+      if (!accepted) {
+        hitlDecision = null;
+        return false;
+      }
+      if (resolution === "deny") {
+        agentStatus = "error";
+        agentError = "Action denied by user.";
+      } else {
+        agentStatus = "streaming";
+      }
+      return true;
     } catch (err) {
+      hitlDecision = null;
       agentError = err instanceof Error ? err.message : String(err);
       agentStatus = "error";
+      return false;
+    } finally {
+      hitlIsResolving = false;
     }
   }
 
@@ -1256,6 +1328,8 @@ export function createLauncherStore() {
     get agentError() { return agentError; },
     get dagEvents() { return dagEvents; },
     get pendingHitl() { return pendingHitl; },
+    get hitlDecision() { return hitlDecision; },
+    get hitlIsResolving() { return hitlIsResolving; },
     get dshOpen() { return dshOpen; },
     get settingsOpen() { return settingsOpen; },
     get dshLogs() { return dshLogs; },
@@ -1313,6 +1387,9 @@ export function createLauncherStore() {
     handleFallbackSearchSubmit,
     handleEscape,
     submitAgentTurn,
+    applyAgentStreamEvent,
+    remainingHitlSeconds,
+    resolveHitl,
     removeChip,
     refreshDshLogs,
     openSettings,
@@ -1321,7 +1398,6 @@ export function createLauncherStore() {
     toggleDsh,
     updateFault,
     syncZtoolsPlugins,
-    approveHitl,
     mountBridge,
   };
 }

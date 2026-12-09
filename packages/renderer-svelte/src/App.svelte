@@ -82,6 +82,18 @@
   let dragOverPinnedIndex = $state<number | null>(null);
 
   let contextMenu = $state<ContextMenuState | null>(null);
+  let hitlNow = $state(Date.now());
+
+  const hitlSeconds = $derived(
+    store.pendingHitl ? store.remainingHitlSeconds(hitlNow) : 0,
+  );
+  const hitlExpired = $derived(Boolean(store.pendingHitl) && hitlSeconds <= 0);
+  const hitlActionsDisabled = $derived(
+    !store.pendingHitl ||
+      store.hitlIsResolving ||
+      Boolean(store.hitlDecision) ||
+      hitlExpired,
+  );
 
   const activeInputValue = $derived(store.mode === "list" ? store.subInput : store.query);
 
@@ -487,6 +499,8 @@
     void store.agentError;
     void store.dagEvents.length;
     void store.pendingHitl;
+    void store.hitlDecision;
+    void store.hitlIsResolving;
     void store.listSession?.items.length;
     void contextMenu;
 
@@ -501,6 +515,15 @@
       }
       syncWindowSize();
     });
+  });
+
+  $effect(() => {
+    if (!store.pendingHitl) return;
+    hitlNow = Date.now();
+    const timer = setInterval(() => {
+      hitlNow = Date.now();
+    }, 1_000);
+    return () => clearInterval(timer);
   });
 
   let prevModeForFocus = "search";
@@ -1111,7 +1134,7 @@
   }
 
   function dagNodeSummary(ev: (typeof store.dagEvents)[number]): {
-    status: "started" | "hitl" | "done";
+    status: "started" | "hitl" | "done" | "failed" | "skipped";
     title: string;
     detail: string;
   } {
@@ -1127,6 +1150,20 @@
         status: "hitl",
         title: ev.hitl_suspended.tool_name,
         detail: `Awaiting confirmation (${ev.hitl_suspended.node_id})`,
+      };
+    }
+    if ("node_failed" in ev) {
+      return {
+        status: "failed",
+        title: ev.node_failed.node_id,
+        detail: ev.node_failed.reason || "Step halted the run",
+      };
+    }
+    if ("dependency_failed" in ev) {
+      return {
+        status: "skipped",
+        title: ev.dependency_failed.node_id,
+        detail: `Skipped — ${ev.dependency_failed.blocked_by} did not complete`,
       };
     }
     return {
@@ -1636,6 +1673,31 @@
               ×
             </button>
           </div>
+        {/if}
+
+        {#if store.mode !== "agent" && store.pendingHitl}
+          <button
+            type="button"
+            class="agent-return-banner"
+            data-hitl-expired={hitlExpired}
+            onclick={() => {
+              void store.promoteToAgent();
+              focusSearchInput();
+            }}
+            aria-label={hitlExpired
+              ? "Agent confirmation expired; return to Agent"
+              : `Agent needs confirmation in ${hitlSeconds} seconds; return to Agent`}
+          >
+            <span class="agent-return-dot" aria-hidden="true"></span>
+            <span class="agent-return-copy">
+              <strong>{hitlExpired ? "确认已过期" : "Agent 等待确认"}</strong>
+              <span>{store.pendingHitl.toolName}</span>
+            </span>
+            <span class="agent-return-count tabular">
+              {hitlExpired ? "0s" : `${hitlSeconds}s`}
+            </span>
+            <span class="agent-return-action">返回处理</span>
+          </button>
         {/if}
 
         {#if store.mode === "search"}
@@ -2464,6 +2526,8 @@
               <div
                 class="hitl-card"
                 class:tier2={tier2}
+                class:resolving={store.hitlIsResolving || Boolean(store.hitlDecision)}
+                class:expired={hitlExpired}
                 role="alertdialog"
                 aria-modal="false"
                 aria-labelledby="hitl-dialog-title"
@@ -2474,6 +2538,9 @@
                   <span class="risk-badge" class:tier2={tier2}>
                     {riskTierLabel(store.pendingHitl.riskTier)}
                   </span>
+                  <span class="hitl-countdown tabular" aria-live="polite">
+                    {hitlExpired ? "Expired" : `${hitlSeconds}s`}
+                  </span>
                 </div>
                 <div class="hitl-tool mono">{store.pendingHitl.toolName}</div>
                 <pre class="hitl-args mono">{JSON.stringify(store.pendingHitl.arguments, null, 2)}</pre>
@@ -2482,11 +2549,22 @@
                     High-risk external or destructive steps always require explicit per-call approval.
                   </p>
                 {/if}
+                {#if hitlExpired}
+                  <p class="hitl-note" role="status">
+                    The confirmation deadline passed. The action was not sent to the host.
+                  </p>
+                {:else if store.hitlIsResolving}
+                  <p class="hitl-note" role="status">Sending your decision…</p>
+                {:else if store.hitlDecision}
+                  <p class="hitl-note" role="status">Decision recorded; waiting for the Agent to continue…</p>
+                {/if}
                 <div class="hitl-actions">
                   <button
                     type="button"
                     class="btn-primary"
-                    onclick={() => void store.approveHitl("approve_once")}
+                    disabled={hitlActionsDisabled}
+                    aria-disabled={hitlActionsDisabled}
+                    onclick={() => void store.resolveHitl("approve_once")}
                   >
                     Approve Once
                   </button>
@@ -2494,7 +2572,9 @@
                     <button
                       type="button"
                       class="btn-secondary"
-                      onclick={() => void store.approveHitl("approve_session")}
+                      disabled={hitlActionsDisabled}
+                      aria-disabled={hitlActionsDisabled}
+                      onclick={() => void store.resolveHitl("approve_session")}
                     >
                       Approve Session
                     </button>
@@ -2502,7 +2582,9 @@
                   <button
                     type="button"
                     class="btn-danger"
-                    onclick={() => void store.approveHitl("deny")}
+                    disabled={hitlActionsDisabled}
+                    aria-disabled={hitlActionsDisabled}
+                    onclick={() => void store.resolveHitl("deny")}
                   >
                     Deny
                   </button>
@@ -2525,6 +2607,17 @@
 
             {#if store.agentError}
               <div class="inline-alert error" role="alert">{store.agentError}</div>
+              {#if !store.pendingHitl}
+                <div class="agent-error-actions">
+                  <button
+                    type="button"
+                    class="agent-retry-btn"
+                    onclick={() => void store.submitAgentTurn()}
+                  >
+                    Run again
+                  </button>
+                </div>
+              {/if}
             {/if}
 
             {#if store.agentResponse}
@@ -3606,6 +3699,45 @@
     background: var(--warning);
   }
 
+  .dag-step.failed .dag-dot {
+    background: var(--danger);
+  }
+
+  .dag-step.failed .dag-detail {
+    color: var(--danger);
+  }
+
+  .dag-step.skipped .dag-dot {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--danger);
+  }
+
+  .dag-step.skipped .dag-tool {
+    color: var(--text-secondary);
+    font-weight: 500;
+  }
+
+  .agent-error-actions {
+    display: flex;
+    gap: var(--space-2);
+    margin-top: var(--space-2);
+  }
+
+  .agent-retry-btn {
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--bg-secondary);
+    color: var(--text-primary);
+    font-size: var(--text-xs);
+    font-weight: 600;
+    padding: 6px 12px;
+    cursor: pointer;
+  }
+
+  .agent-retry-btn:hover {
+    background: var(--bg-tertiary);
+  }
+
   .dag-tool {
     font-weight: 600;
     color: var(--text-primary);
@@ -3662,6 +3794,104 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
+  }
+
+  .hitl-card.resolving,
+  .hitl-card.expired {
+    border-color: var(--border-strong);
+    opacity: 0.82;
+  }
+
+  .hitl-countdown {
+    min-width: 52px;
+    text-align: right;
+    font-size: var(--text-xs);
+    font-weight: 700;
+    color: var(--warning);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .hitl-card.expired .hitl-countdown,
+  .hitl-note {
+    color: var(--danger);
+  }
+
+  .hitl-actions button:disabled {
+    cursor: not-allowed;
+    filter: grayscale(0.45);
+    opacity: 0.58;
+    transform: none;
+  }
+
+  .agent-return-banner {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 10px;
+    border: 1px solid var(--warning);
+    border-radius: var(--radius-md);
+    background: var(--warning-subtle);
+    color: var(--text-primary);
+    text-align: left;
+  }
+
+  .agent-return-banner[data-hitl-expired="true"] {
+    border-color: var(--danger);
+    background: var(--danger-subtle);
+  }
+
+  .agent-return-dot {
+    width: 8px;
+    height: 8px;
+    flex: 0 0 8px;
+    border-radius: 50%;
+    background: var(--warning);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--warning) 22%, transparent);
+  }
+
+  .agent-return-banner[data-hitl-expired="true"] .agent-return-dot {
+    background: var(--danger);
+    box-shadow: none;
+  }
+
+  .agent-return-copy {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  .agent-return-copy strong {
+    font-size: var(--text-xs);
+  }
+
+  .agent-return-copy span,
+  .agent-return-action {
+    font-size: var(--text-xs);
+    color: var(--text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .agent-return-count {
+    font-size: var(--text-xs);
+    font-weight: 700;
+    color: var(--warning);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .agent-return-banner[data-hitl-expired="true"] .agent-return-count {
+    color: var(--danger);
+  }
+
+  .agent-return-action {
+    padding: 3px 7px;
+    border-radius: var(--radius-pill);
+    background: var(--bg-elevated);
+    font-weight: 600;
   }
 
   .hitl-card.tier2 {
