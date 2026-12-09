@@ -1,0 +1,123 @@
+warning: unused workspace dependency `enigo`
+  --> Cargo.toml:37:1
+   |
+37 | enigo = "0.3"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `enigo`
+warning: unused workspace dependency `xcap`
+  --> Cargo.toml:36:1
+   |
+36 | xcap = "0.3"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `xcap`
+warning: unused field `version` in `workspace.package`
+  --> Cargo.toml:18:1
+   |
+18 | version = "1.0.0"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.version`
+warning: workspace (manifest) generated 3 warnings
+   Compiling proc-macro2 v1.0.107
+   Compiling unicode-ident v1.0.27
+   Compiling quote v1.0.47
+   Compiling libc v0.2.191
+   Compiling cfg-if v1.0.5
+   Compiling serde_core v1.0.229
+   Compiling memchr v2.8.3
+   Compiling rand_core v0.6.4
+   Compiling siphasher v1.0.4
+   Compiling rand v0.8.8
+   Compiling version_check v0.9.5
+   Compiling phf_shared v0.11.3
+   Compiling once_cell v1.21.4
+   Compiling generic-array v0.14.7
+   Compiling phf_generator v0.11.3
+   Compiling serde v1.0.229
+   Compiling crc32fast v1.5.5
+   Compiling typenum v1.20.1
+   Compiling zmij v1.0.23
+   Compiling aho-corasick v1.1.5
+   Compiling regex-syntax v0.8.11
+   Compiling log v0.4.35
+   Compiling simd-adler32 v0.3.10
+   Compiling autocfg v1.5.1
+   Compiling shlex v2.0.1
+   Compiling find-msvc-tools v0.1.15
+   Compiling serde_json v1.0.154
+   Compiling crossbeam-utils v0.8.23
+   Compiling regex-automata v0.4.18
+   Compiling num-traits v0.2.19
+   Compiling syn v2.0.119
+   Compiling syn v3.0.10
+   Compiling cc v1.11.2
+   Compiling tracing-core v0.1.36
+   Compiling itoa v1.0.19
+   Compiling adler2 v2.0.1
+   Compiling smallvec v1.16.5
+   Compiling miniz_oxide v0.9.1
+   Compiling block-buffer v0.10.4
+   Compiling crypto-common v0.1.7
+   Compiling pin-project-lite v0.2.17
+   Compiling serde_derive v1.0.229
+   Compiling zip v2.6.1
+   Compiling equivalent v1.0.3
+   Compiling hashbrown v0.17.1
+   Compiling bitflags v2.13.2
+   Compiling core-foundation-sys v0.8.7
+   Compiling parking_lot_core v0.9.12
+   Compiling thiserror v2.0.21
+   Compiling lazy_static v1.5.1
+   Compiling bumpalo v3.20.4
+   Compiling zopfli v0.8.4
+   Compiling indexmap v2.14.2
+   Compiling sharded-slab v0.1.7
+   Compiling iana-time-zone v0.1.65
+   Compiling matchers v0.2.0
+   Compiling thiserror-impl v2.0.21
+   Compiling digest v0.10.7
+   Compiling crossbeam-queue v0.3.14
+   Compiling flate2 v1.1.11
+   Compiling tracing-log v0.2.0
+   Compiling cpufeatures v0.2.17
+   Compiling thread_local v1.1.10
+   Compiling heed-traits v0.20.0
+   Compiling heed v0.21.0
+   Compiling scopeguard v1.2.0
+   Compiling aitools-telemetry v1.0.0 (/Users/harris/Desktop/aitools/crates/aitools-telemetry)
+   Compiling nu-ansi-term v0.50.3
+   Compiling pinyin v0.10.0
+   Compiling phf_macros v0.11.3
+   Compiling tracing-attributes v0.1.31
+   Compiling getrandom v0.4.3
+   Compiling rustix v1.1.6
+   Compiling byteorder v1.5.0
+   Compiling phf v0.11.3
+   Compiling tracing v0.1.44
+   Compiling lock_api v0.4.14
+   Compiling sha2 v0.10.9
+   Compiling doxygen-rs v0.4.2
+   Compiling synchronoise v1.0.1
+   Compiling lmdb-master-sys v0.2.6
+   Compiling regex v1.13.1
+   Compiling page_size v0.6.0
+   Compiling errno v0.3.15
+   Compiling unicode-segmentation v1.13.3
+   Compiling parking_lot v0.12.5
+   Compiling nucleo-matcher v0.3.1
+   Compiling fastrand v2.5.0
+   Compiling bincode v1.3.3
+   Compiling tracing-subscriber v0.3.23
+   Compiling chrono v0.4.45
+   Compiling base64 v0.22.1
+   Compiling tempfile v3.27.0
+   Compiling heed-types v0.21.0
+   Compiling aitools-core v1.0.0 (/Users/harris/Desktop/aitools/crates/aitools-core)
+    Finished `bench` profile [optimized] target(s) in 18.03s
+     Running benches/wake_latency.rs (target/release/build/aitools-core/cb13be214720c656/out/wake_latency-cb13be214720c656)
+1200-feature search: P50=1009us, P99=2293us (budget: <= 5000us)
+LMDB get_doc:        P50=0us, P99=1us (SPEC-000 P50 <= 300us, P99 <= 5000us)

@@ -73,7 +73,16 @@ The optional `--owned-group` mode launches the signed candidate as leader of a f
 
 Every numbered requirement clause (`SPEC-XXX-RY`) MUST have at least one corresponding automated test containing `spec_xxx_ry` in its function name.
 
-## 5. Implementation & Verification Status (Updated 2026-11-17)
+## 5. Implementation & Verification Status
+
+### Current source checkpoint (2026-12-08 node; executed through 2026-12-09 UTC)
+
+- Workspace tests: **465 passed / 0 failed / 0 ignored**; renderer: **56/56**. Workspace fmt, strict Clippy/rustdoc, Svelte check/build, SDK typecheck, **6** golden replays and **11** plugin audits passed. Cargo manifest warnings remain; the Chromium mock-HITL harness passed on an unchanged rerun after a startup failure, both retained.
+- Core-only benchmark: 1,200-feature search P50/P99 **1,009/2,293 µs**, LMDB `get_doc` **0/1 µs**, 200 samples each; integer microseconds, not zero-cost storage. These do not measure global hotkey-to-visible latency, selection copy, native IPC, RSS or installer size; no product budget or acceptance gate is relaxed.
+- No current signed-native Agent/IME/tray acceptance or new release artifact was produced. Read-only signing-identity enumeration returned **0 valid identities**; this blocks the current Developer ID distribution path, not all local ad-hoc testing. TCC permissions were not re-measured or changed. Existing DAG/run-isolation blockers remain open.
+- Per-node scope, historical comparison, commands, raw evidence and next steps: [final verification report](../progress/2026-12-08-04-final-validation.md) and [progress index](../progress/README.md). Source verification is not native verification or user acceptance.
+
+### Historical baseline (2026-11-17)
 
 - **Active Workspace Crates (All 11 DAG Crates Compiled & Verified):** `aitools-telemetry`, `aitools-toolkit`, `aitools-relay`, `aitools-core`, `aitools-native`, `aitools-ai`, `aitools-js-bridge`, `aitools-wasm-host`, `tauri-plugin-aitools`, `aitools-cli`, `src-tauri` (`aitools-desktop`).
 - **Security Invariant Traceability:**

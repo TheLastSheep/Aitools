@@ -1,0 +1,65 @@
+warning: unused workspace dependency `enigo`
+  --> Cargo.toml:37:1
+   |
+37 | enigo = "0.3"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `enigo`
+warning: unused workspace dependency `xcap`
+  --> Cargo.toml:36:1
+   |
+36 | xcap = "0.3"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `xcap`
+warning: unused field `version` in `workspace.package`
+  --> Cargo.toml:18:1
+   |
+18 | version = "1.0.0"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.version`
+warning: workspace (manifest) generated 3 warnings
+    Checking aitools-cli v1.0.0 (/Users/harris/Desktop/aitools/crates/aitools-cli)
+    Checking tauri-plugin-aitools v1.0.0 (/Users/harris/Desktop/aitools/crates/tauri-plugin-aitools)
+    Checking aitools-desktop v1.0.0 (/Users/harris/Desktop/aitools/src-tauri)
+warning: unused dependency `aitools-telemetry`
+ --> crates/aitools-core/Cargo.toml:8:1
+  |
+8 | aitools-telemetry = { path = "../aitools-telemetry" }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `aitools-telemetry`
+warning: `aitools-core` (manifest) generated 1 warning
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.67s
+warning: unused workspace dependency `enigo`
+  --> Cargo.toml:37:1
+   |
+37 | enigo = "0.3"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `enigo`
+warning: unused workspace dependency `xcap`
+  --> Cargo.toml:36:1
+   |
+36 | xcap = "0.3"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `xcap`
+warning: unused field `version` in `workspace.package`
+  --> Cargo.toml:18:1
+   |
+18 | version = "1.0.0"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.version`
+warning: workspace (manifest) generated 3 warnings
+    Checking aitools-cli v1.0.0 (/Users/harris/Desktop/aitools/crates/aitools-cli)
+ Documenting aitools-cli v1.0.0 (/Users/harris/Desktop/aitools/crates/aitools-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.05s
+   Generated /Users/harris/Desktop/aitools/target/doc/aitools_ai/index.html and 12 other files

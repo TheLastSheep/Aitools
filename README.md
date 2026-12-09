@@ -136,11 +136,11 @@ Example MCP client configuration:
 }
 ```
 
-`aitools mcp serve` supports `initialize`, `tools/list`, `tools/call` (with `PolicyGuard` Tier 1 HITL enforcement and structured `ErrorObservation`), and `resources/read` (`aitools://harness`, `aitools://context/current`, `aitools://telemetry/anomalies`).
+The current `aitools mcp serve --transport stdio` slice supports `initialize`, `tools/list`, and `tools/call` for three real offline tools: `text.json_format`, `text.base64_encode`, and `text.base64_decode`. Calls pass through `PolicyGuard`; caller-supplied approval is not authorization, and unavailable executors never report success. Desktop approval, installed-plugin execution, `resources/read`, HTTP transport, and full protocol conformance remain pending. See [SPEC-009-R3a](docs/specs/SPEC-009-cli-mcp-skills-and-dsh.md).
 
 ### Consume External MCP Servers (`mcp_servers.json`)
 
-Place `<app_data_dir>/mcp_servers.json` using standard `mcpServers` entries; `aitools-ai` (`mcp_client.rs`) discovers external tools with a `10,000 ms` timeout and registers them under `Tier2DestructiveOrExternal` (`PolicyGuard` HITL approval required).
+`aitools-ai` (`mcp_client.rs`) currently parses `mcpServers` configuration and models external tools as `Tier2DestructiveOrExternal`. A live external connection lifecycle, discovery and the proposed `10,000 ms` timeout have not been implemented or verified; adding `<app_data_dir>/mcp_servers.json` alone does not establish a working connection. See [SPEC-013 status](docs/specs/SPEC-013-bidirectional-mcp-skills-and-dsh.md).
 
 ---
 
