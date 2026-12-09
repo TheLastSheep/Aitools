@@ -17,5 +17,6 @@
 | [2026-12-09 · 节点 9](2026-12-09-09-r3b-stdio-framing.md) | SPEC-009-R3b 有界 stdio 帧与显式版本合同（任务 05） | 13 项真红→15/15 + 3 模块守卫、CLI 130→148、工作区 525/0/0、10 处变异全致死；进程级总额与原生验收仍未闭环 |
 | [2026-12-09 · 节点 10](2026-12-09-10-r3c-acceptance.md) | SPEC-009-R3c 外部 Agent 验收清单落地（任务 05 收口） | 清单 **29 automated / 4 source-only / 9 blocked** + 5 个锁步用例、CLI 148→153、工作区 530/0/0、10 处变异全致死（V1 让 5 用例集体超时）；`mcp.rs` 未改；第三方客户端联调 BLOCKED |
 | [2026-12-09 · 节点 11](2026-12-09-11-r3d-transport-refusal.md) | SPEC-009-R3d `mcp serve --transport` 在解析期拒绝非 stdio（任务 05 传输提示复核） | 4 项真红→6/6、CLI 153→159、工作区 536/0/0、6 处变异全致死；非法值 exit 2 且 `stdout` 零字节、帮助给出 `[possible values: stdio]`；**未实现 HTTP**，`mcp.rs` 未改；三项原生验收 BLOCKED |
+| [2026-12-09 · 节点 12](2026-12-09-12-r3e-pagination.md) | SPEC-009-R3e `tools/list` 分页、按 `tool_id` 排序、游标随目录指纹过期（任务 06 的 06a） | 红 4/5 → **10/10** 用例、CLI 159→169、工作区 536→546、帧 959→1071 字节、10 处变异全致死；`nextCursor`/`resultType`/`ttlMs`/`cacheScope`/`io.aitools/catalogFingerprint` 上线，三类 `-32602` 游标拒绝各带 `data.reason`；**多页遍历 `source-only`**（`is_executable` 白名单使第二页不可从外部驱动）、`list_changed` 未实现且不可实现；06b/04b 与三项原生验收 BLOCKED |
 
 返回[文档索引](../README.md)。

@@ -2,14 +2,14 @@
 
 本文件是 `aitools mcp serve --transport stdio` 面向外部 Agent 的**验收记录**。它回答四个问题：一个外部客户端要按什么顺序说话才能接得上；每一条合同行为目前是被真实进程跑绿了（`automated`）、只在源码与单元测试里成立（`source-only`），还是根本没被验证（`blocked`）；`server/discover` 在这套顺序里扮演什么角色；以及要把剩下的 `blocked` 半区变成事实，具体缺什么。
 
-**当前状态：源码侧 `automated` 通过（`spec_009_r3c_*` 5 个用例全绿，10 处单点变异全部致死）；第三方客户端联调整半区为 `blocked`。** 本文件不包含任何"已用 Claude Code / Codex / Gemini CLI / Cursor 验证过"的结论，这类结论只能来自 §6 的解阻流程。
+**当前状态：源码侧 `automated` 通过（`spec_009_r3c_*` 5 个与 `spec_009_r3e_*` 10 个用例全绿，两轮各 10 处单点变异全部致死）；第三方客户端联调整半区为 `blocked`。** 本文件不包含任何"已用 Claude Code / Codex / Gemini CLI / Cursor 验证过"的结论，这类结论只能来自 §6 的解阻流程。
 
 ## 1. 依据与边界
 
-- 规格条款：[SPEC-009-R3b 与 R3c](../specs/SPEC-009-cli-mcp-skills-and-dsh.md)。R3b 定义帧与版本合同，R3c 规定"验收必须可执行、且被阻塞的那一半必须点名"。
-- 实现：`crates/aitools-cli/src/mcp.rs`，sha256 `26d0480edb4af96b1103eacd74ad94ddd7f3f9c0b21466079a021717a23a5db2`（节点 9 末态，本节点未改动）。
-- 可执行清单：`crates/aitools-cli/tests/mcp_client_conformance.rs`（5 个用例）与 `crates/aitools-cli/tests/mcp_protocol.rs`（15 个用例）；两者都启动真实的 `aitools mcp serve --transport stdio` 子进程并读写真实 stdin/stdout。
-- 原始证据：[逐帧往返实录与预算实测](../progress/evidence/2026-12-09-10-r3c-transcripts.txt) · [变异矩阵](../progress/evidence/2026-12-09-10-r3c-mutations.txt) · [绿灯运行](../progress/evidence/2026-12-09-10-r3c-green.txt) · 节点报告 [2026-12-09-10-r3c-acceptance.md](../progress/2026-12-09-10-r3c-acceptance.md)。
+- 规格条款：[SPEC-009-R3b、R3c 与 R3e](../specs/SPEC-009-cli-mcp-skills-and-dsh.md)。R3b 定义帧与版本合同，R3c 规定"验收必须可执行、且被阻塞的那一半必须点名"，R3e 定义 `tools/list` 的分页、排序与游标过期合同（节点 12）。
+- 实现：`crates/aitools-cli/src/mcp.rs`，sha256 `345595290f3d273dc3591f5ec5a5542219fa75a1fc5b3c10995bb3a4839b60b0`（节点 12 末态；节点 9/10/11 期间该文件一直是 `26d0480edb4af96b…`，R3e 是首次改动）。
+- 可执行清单：`crates/aitools-cli/tests/mcp_client_conformance.rs`（6 个用例）与 `crates/aitools-cli/tests/mcp_protocol.rs`（19 个用例），另有 `mcp.rs` 内 `mod tests` 的 5 个 R3e 模块内用例（多页遍历只在这一层可达，见 B15）；三者都启动真实的 `aitools mcp serve --transport stdio` 子进程并读写真实 stdin/stdout。
+- 原始证据：[逐帧往返实录与预算实测](../progress/evidence/2026-12-09-10-r3c-transcripts.txt) · [R3c 变异矩阵](../progress/evidence/2026-12-09-10-r3c-mutations.txt) · [R3e 红](../progress/evidence/2026-12-09-12-r3e-red.txt) / [R3e 绿](../progress/evidence/2026-12-09-12-r3e-green.txt) / [R3e 变异矩阵](../progress/evidence/2026-12-09-12-r3e-mutations.txt) · 节点报告 [2026-12-09-10-r3c-acceptance.md](../progress/2026-12-09-10-r3c-acceptance.md) 与 [2026-12-09-12-r3e-pagination.md](../progress/2026-12-09-12-r3e-pagination.md)。
 - 状态口径（**文档里的说法不算验证状态**）：
   - `automated` — 真实子进程 + 真实帧往返，脚本可复跑，本清单给出字面请求与字面结果。
   - `source-only` — 合同在源码与单元测试里成立，但从当前工具目录出发的合法客户端请求无法到达该分支；不得写成"已对客户端验证"。
@@ -21,13 +21,15 @@
 | 分组 | automated | source-only | blocked |
 | :--- | :--- | :--- | :--- |
 | A 发现与版本协商（§4.1） | 7 | 0 | 1 |
-| B 目录与工具调用（§4.2） | 8 | 1 | 2 |
+| B 目录与工具调用（§4.2） | 11 | 2 | 2 |
 | C 帧完整性与会话恢复（§4.3） | 10 | 1 | 0 |
 | D 预算与失败语义（§4.4） | 4 | 2 | 0 |
 | E 外部真实客户端与原生验收（§6） | 0 | 0 | 6 |
-| **合计** | **29** | **4** | **9** |
+| **合计** | **32** | **5** | **9** |
 
-条目口径：一个编号算一项。§4.2 的 B2/B3/B4 是三个契约项、共用一张表格行；§4.3 的 C8b 是 C8 的子例、不单列。因此 42 项 = 8 + 11 + 11 + 6 + 6。
+条目口径：一个编号算一项。§4.2 的 B2/B3/B4 是三个契约项、共用一张表格行；§4.3 的 C8b 是 C8 的子例、不单列。因此 46 项 = 8 + 15 + 11 + 6 + 6。
+
+节点 12（SPEC-009-R3e）在 §4.2 追加 B12–B15 四项：三项 `automated`（一页目录的缓存成员与指纹、旧代际形态不回退、三类游标拒绝）与一项 `source-only`（>64 目录的多页遍历），合计由 42 增至 46。B1 的措辞同时被改，但编号与状态不变。
 
 合计不含 §6 末尾另列的三项原生验收（签名 WebKit、物理键盘/IME、唤醒/RSS/安装器），它们不属于 MCP 接入合同，但保持 `blocked` 的口径与本清单一致。
 
@@ -58,6 +60,7 @@ aitools mcp serve --transport stdio
 4. **通知发完就等下一条，不要等回包。** `notifications/*` 按合同必须静默，等待回包的客户端会自己造成超时。
 5. **一请求一回答，按行读。** 每条响应都是单行 JSON 并在写出后立即交给操作系统；客户端不应期待批处理，服务端也不接受批量数组帧。
 6. **请求 `id` 用整数或字符串。** 对象或数组 `id` 会被拒绝且不回显该 `id`（`id: null`），因为它无法被安全地回送。
+7. **翻页只在收到 `nextCursor` 之后。** 目录一页装得下时结果里没有 `nextCursor` 这个键（不是空字符串），客户端据此停止；只有拿到 `nextCursor` 才把它原样放进下一次请求的 `params.cursor`。不要自己拼游标——服务端会区分 `invalid_cursor`（编码不对）、`stale_cursor`（游标属于另一份目录指纹）和 `out_of_range_cursor`（位置越过末条），三者都是 `-32602` 且都不构成会话终止，收到 `stale_cursor` 的正确动作是重新发一次不带 cursor 的 `tools/list`（见 B12–B15）。
 
 ## 4. 逐项清单
 
@@ -118,16 +121,18 @@ aitools mcp serve --transport stdio
 
 ### 4.2 目录与工具调用
 
-**B1 · `tools/list` 只公布三个真实 executor，按名排序** — `automated`
+**B1 · `tools/list` 只公布三个真实 executor，按 `tool_id` 排序** — `automated`
 
-现代结果（截断展示，完整帧 959 字节）：
+现代结果（截断展示，完整帧 1071 字节，节点 12 前为 959 字节）：
 
 ```json
 {"jsonrpc":"2.0","id":4,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
-{"id":4,"jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{...}},"tools":[{"name":"text.base64_decode",...},{"name":"text.base64_encode",...},{"name":"text.json_format",...}]}}
+{"id":4,"jsonrpc":"2.0","result":{"_meta":{"io.aitools/catalogFingerprint":"5fec203a9aedc4e6","io.modelcontextprotocol/serverInfo":{...}},"cacheScope":"public","resultType":"complete","tools":[{"name":"text.base64_decode",...},{"name":"text.base64_encode",...},{"name":"text.json_format",...}],"ttlMs":300000}}
 ```
 
 目录顺序固定为 `text.base64_decode` → `text.base64_encode` → `text.json_format`，每项 `inputSchema` 为 `{type:object, required:[input], additionalProperties:false, properties.input:{type:string,maxLength:65536}}`。证据：`spec_009_r3c_modern_client_lockstep_session`（同时断言顺序与 schema 字面量）。
+
+顺序合同的措辞在节点 12 从"按名排序"改为"按 `tool_id = source_tag + U+0000 + name` 字典序"。当前目录三项同源同名，两种口径读数相同，所以本项的期望输出没有变化；真正把排序钉住的是 B12 的指纹字面量（换一个排序就会变），以及 `spec_009_r3e_orders_the_catalog_by_tool_id_and_pins_descriptor_versions` 里跨来源同名工具的用例。
 
 **B2/B3/B4 · 三个工具的真实计算结果** — `automated`
 
@@ -166,6 +171,34 @@ aitools mcp serve --transport stdio
 **B11 · `resources/read` / prompts** — `blocked`
 
 未实现且未在 `capabilities` 中声明（`DiscoverResult.capabilities` 只有 `tools`），客户端不应调用；实现前无法给出验收项。
+
+**B12 · 现代 `tools/list` 携带分页与缓存成员、并公布目录指纹** — `automated`
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}
+{"id":1,"jsonrpc":"2.0","result":{"_meta":{"io.aitools/catalogFingerprint":"5fec203a9aedc4e6","io.modelcontextprotocol/serverInfo":{"name":"aitools","version":"1.0.0"}},"cacheScope":"public","resultType":"complete","tools":["…三项，identity 序…"],"ttlMs":300000}}
+```
+
+判定要点：`resultType == "complete"`；`ttlMs` 落在 `1_000..=86_400_000`；`cacheScope == "public"`；指纹是 16 个小写十六进制字符，等于用目录外独立手段（`python3` + `hashlib` 对 canonical descriptor 逐级求摘要）算出的值；三项目录不出现 `nextCursor` 键。证据：`spec_009_r3e_tools_list_advertises_the_cache_contract_and_fingerprint`、`spec_009_r3e_live_catalog_answers_in_one_page_and_expires_cursors`。
+
+**B13 · 旧代际 `tools/list` 保持 2025-11-25 形态** — `automated`
+
+不带 `_meta` 的 `tools/list` 只有 `tools`；`resultType`、`ttlMs`、`cacheScope`、`nextCursor`、`_meta` 一律不出现。显式 `"cursor": null` 与不带 cursor 同义，都是首页。证据：`spec_009_r3e_a_legacy_tools_list_keeps_the_2025_shape`；变异 M7（给旧代际也加缓存成员）致死该项。
+
+**B14 · 三类游标拒绝各有 `data.reason`，且都会话继续** — `automated`
+
+```json
+{"id":3,...,"params":{"cursor":"%%%",...}}            → {"error":{"code":-32602,"data":{"reason":"invalid_cursor"}},"id":3}
+{"id":4,...,"params":{"cursor":"QAAAAPZk1A2QVJs9"}}   → {"error":{"code":-32602,"data":{"reason":"stale_cursor"}},"id":4}
+{"id":5,...,"params":{"cursor":"5wMAAAlk1A2QVJs9"}}   → {"error":{"code":-32602,"data":{"reason":"out_of_range_cursor"}},"id":5}
+// 之后同一会话的 tools/list 与 tools/call 照常回答（实录见 §1 链接的绿色文件第 3 段）
+```
+
+判定要点：三条都是 `-32602` 且**只有** `error`、没有 `result`；游标编码是 `u32` 小端偏移 ‖ 指纹前 8 字节的 base64url 无填充；越界用的是服务端刚公布的指纹（只有位置错），stale 用的是长度合法但指纹不同的前缀。任何一条被静默降级成首页或空末页，本项即失败。证据：`spec_009_r3e_malformed_cursors_are_invalid_cursor_not_page_one`、`spec_009_r3e_a_foreign_fingerprint_cursor_is_reported_as_stale`、`spec_009_r3e_live_catalog_answers_in_one_page_and_expires_cursors`；变异 M3/M5/M6 各致死。
+
+**B15 · 超过一页的目录能完整翻页** — `source-only`
+
+`page_catalog` 与游标编解码在源码层由 `spec_009_r3e_pages_a_large_catalog_without_loss_or_repetition` 等 4 个 in-module 用例覆盖（130 条目 → 64/64/2 三页，无丢失、无重复、末页无 cursor，且游标只用服务端发出的值回放）。真实子进程跑不出第二页：`is_executable` 只允许 `TEXT_TOOLS` 三项进入目录，所以本项标 `source-only`，不计入通过数，也不冒充外部客户端可见行为。解阻条件见 [任务 06](../design/agent-native-execution-issues/06-progressive-discovery.md) 的 06b。
 
 ### 4.3 帧完整性与会话恢复
 
@@ -247,7 +280,7 @@ aitools mcp serve --transport stdio
 
 ## 5. 本清单纠正的说法
 
-写清单与复核清单的过程本身发现了六处不能继续留在文档里的说法，处置如下（都是先按事实改判，不是为了让断言成立而放宽）：
+写清单与复核清单的过程本身发现了八处不能继续留在文档里的说法，处置如下（都是先按事实改判，不是为了让断言成立而放宽）：
 
 1. **未列出工具不是 `isError/unsupported_capability`，而是 `-32602`。** 最初按 R3a 的语义把 `file.write` 预期成工具级失败；真实子进程回的是 `-32602 Unknown tool name`。复核 MCP 错误码表后确认实现正确、测试假设错：工具执行失败才是 result，指向不存在工具的调用是协议错误。已改测试预期并在 B9/D2 里把两个分支分清楚。
 2. **裸 `ping` 不属于现代信封。** 曾预期无 `params` 的 `ping` 也带 `_meta.serverInfo`；实测是 `{"id":900,"jsonrpc":"2.0","result":{}}`。era 判定只看 `_meta`，这是 A4 的既有合同，清单按事实记录。
@@ -258,6 +291,8 @@ aitools mcp serve --transport stdio
 5. **§2 表格的 B、C 两行原本用了两种计数口径。** B 行把 `B2/B3/B4` 合并计为 1 项、C 行把 `C8b` 单列为 1 项，同一张表里口径不一致（合计行 29/4/9 恰好是对的）。现已统一为"一个编号算一项"（B=8、C=10），并用脚本逐条抽取编号与状态标签复核四组后与表格比对；条目本身的状态标签没有任何变化。
 
 6. **`--transport http` 的旧拒绝方式不足以让接入者看懂（节点 11 复核结论）。** 在此之前 CLI 答的是 `Error: "unsupported transport 'http'; use stdio"`、退出码 1：引号形态像内部故障，`use stdio` 分不清"还没实现"和"你拼错了"，`--help` 里也没有任何可接受集合的提示，而 [SPEC-009-R3](../specs/SPEC-009-cli-mcp-skills-and-dsh.md) 的标题面仍写作 `--transport <stdio|http>`。现已改为解析期拒绝（SPEC-009-R3d），并由 `crates/aitools-cli/tests/cli_transport_refusal.rs` 的 6 个真实子进程用例钉住。**本清单的条目集合没有因此变化**：拒绝发生在任何 JSON-RPC 帧之前，stdout 零字节，不构成一次协议交互，所以它属于 CLI 用法合同而非 §4 的协议项，只更新 E6 的解阻描述与这里的说法记录。
+
+7. **§7 的期望读数在节点 11 之后就没跟上，B1 的字节数与"按名排序"也不再是合同（节点 12 修正）。** §7 仍写 conformance `5 passed`、CLI 合计 **153**，而提交态 `dc44cba` 已是 `6`/`159`，节点 12 之后是 `6`/`169`（`mcp_protocol` 15→19、lib 32→37）。B1 原文"完整帧 959 字节""按名排序"同样是过期读数：分页合同生效后同一请求现在是 1071 字节，排序口径也改成 `tool_id`。两处都已按实测改判，并在 B1 里写明"当前目录两种排序口径读数相同"，避免读者以为输出变了。
 
 另外记录一次取证失误：第一轮"超长帧"实录用了 1,000,060 字节，而 1 MiB 是 1,048,576 字节，该帧其实合法、服务端正常回答 `ping`；换成真正超限的帧才拿到 `frame_too_large`。这类"标签写错但数字没错"的情况在实录文件里保留说明，不重写成看起来一次就对。
 
@@ -283,15 +318,19 @@ aitools mcp serve --transport stdio
 ## 7. 复跑方式
 
 ```bash
-# 全部 5 个外部客户端形态用例（真实子进程，锁步）
+# 全部 6 个外部客户端形态用例（真实子进程，锁步）
 cargo test --offline -p aitools-cli --test mcp_client_conformance
 
-# 连同节点 9 的协议合同与执行用例一起，检查是否有回退
+# 连同节点 9 的协议合同、节点 12 的分页合同与执行用例一起，检查是否有回退
 cargo test --offline --no-fail-fast -p aitools-cli \
   --lib --test mcp_client_conformance --test mcp_protocol --test mcp_execution
+
+# 只跑节点 12 的十个 R3e 用例
+cargo test --offline -p aitools-cli --lib r3e
+cargo test --offline -p aitools-cli --test mcp_protocol --test mcp_client_conformance r3e
 ```
 
-期望读数：conformance `5 passed / 0 failed`；lib `32`、mcp_protocol `15`、mcp_execution `5`；CLI crate 合计 **153**（节点 9 为 148）。变异矩阵的复跑方式与逐条注入点见 [变异日志](../progress/evidence/2026-12-09-10-r3c-mutations.txt) 表头；`--no-fail-fast` 是必需的，否则 cargo 在第一个失败目标就停止、致死数会被低估。
+期望读数：conformance `6 passed / 0 failed`；lib `37`、mcp_protocol `19`、mcp_execution `5`；CLI crate 合计 **169**（节点 9 为 148、节点 10 为 153、节点 11 为 159）。变异矩阵的复跑方式与逐条注入点见 [R3c 变异日志](../progress/evidence/2026-12-09-10-r3c-mutations.txt) 与 [R3e 变异日志](../progress/evidence/2026-12-09-12-r3e-mutations.txt) 表头；`--no-fail-fast` 是必需的，否则 cargo 在第一个失败目标就停止、致死数会被低估。
 
 手工冒烟（不依赖测试夹具）：
 
@@ -307,5 +346,6 @@ printf '%s\n' \
 ## 8. 已知偏离
 
 - **无状态适配层**：不保存会话，因此无法拒绝"握手之前的旧版请求"。现代客户端要确定性答案就探 `server/discover`（A1/A5/A6 就是这条偏离的补偿机制）。这一点写在规格里，不藏起来。
-- **目录只有三个工具**：本清单的范围是"已公布能力必须真工作 + 未公布能力必须明确失败"，不是"覆盖 MCP 全部方法"。
+- **目录只有三个工具**：本清单的范围是"已公布能力必须真工作 + 未公布能力必须明确失败"，不是"覆盖 MCP 全部方法"。副作用是分页只能验收一半：拒绝路径全部可从真实子进程观察（B14），第二页不能（B15 标 `source-only`）。
+- **分页不触发 `notifications/tools/list_changed`**：规范里该通知既要求 `listChanged` 能力、又要求客户端先建立 `subscriptions/listen` 订阅，本适配器的 `capabilities` 只有 `{"tools":{}}`，两者都不具备。目录变化只能靠重新调用 `tools/list` 并对比 B12 的指纹发现；游标指纹过期（B14 的 `stale_cursor`）是目前的失效通知手段。
 - **预算是每帧与每调用级别的**：进程级总分配预算未实现（需要宿主侧计量），因此本清单不包含"整会话内存上界"这一项，也不暗示它已通过。

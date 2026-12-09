@@ -556,3 +556,101 @@ fn spec_009_r3c_two_clients_do_not_share_state() {
     modern.finish();
     legacy.finish();
 }
+
+/// Live catalog fingerprint, derived outside this repository with `python3` (`hashlib` +
+/// `json.dumps(separators=(',',':'), sort_keys=True)`) over the identity-ordered descriptor digests.
+/// The inputs were transcribed from the `TEXT_TOOLS` descriptions and the `builtin_registry()`
+/// schema in `src/mcp.rs`, which is why this value differs from the fixture fingerprint in
+/// `tests/mcp_protocol.rs`: that registry uses the tool name as its description and omits
+/// `maxLength`. Both are hand-worked expectations, never values read back from the code under test.
+const LIVE_CATALOG_FINGERPRINT: &str = "5fec203a9aedc4e6";
+
+/// Builds the 12-byte cursor frame from SPEC-009-R3e — `u32` little-endian offset plus the first 8
+/// digest bytes, base64url unpadded — without calling the server's encoder.
+fn cursor_with_offset(offset: u32, fingerprint_hex: &str) -> String {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    let mut bytes = offset.to_le_bytes().to_vec();
+    for index in 0..8 {
+        bytes.push(
+            u8::from_str_radix(&fingerprint_hex[index * 2..index * 2 + 2], 16)
+                .unwrap_or_else(|error| panic!("hex byte in {fingerprint_hex}: {error}")),
+        );
+    }
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+fn reason(frame: &Value) -> &str {
+    frame["error"]["data"]["reason"]
+        .as_str()
+        .unwrap_or_else(|| panic!("an invalid params error carries data.reason: {frame}"))
+}
+
+#[test]
+fn spec_009_r3e_live_catalog_answers_in_one_page_and_expires_cursors() {
+    let mut client = McpClient::spawn("modern");
+
+    let list = client.modern("tools/list", "2026-07-28", None);
+    let result = &list["result"];
+    assert_eq!(result["resultType"], "complete", "{list}");
+    assert_eq!(result["cacheScope"], "public", "{list}");
+    assert!(
+        result["ttlMs"]
+            .as_u64()
+            .is_some_and(|ttl| (1_000..=86_400_000).contains(&ttl)),
+        "ttlMs must be a sane cache hint: {list}"
+    );
+    assert!(
+        result.get("nextCursor").is_none(),
+        "three tools fit under the page bound, so no cursor member: {list}"
+    );
+    assert_server_info(&list, "tools/list");
+    let fingerprint = result["_meta"]["io.aitools/catalogFingerprint"]
+        .as_str()
+        .unwrap_or_else(|| panic!("the modern result publishes its catalog identity: {list}"));
+    assert_eq!(
+        fingerprint, LIVE_CATALOG_FINGERPRINT,
+        "the fingerprint a real client sees must match the independent derivation"
+    );
+
+    // Cursor rejection over a lockstep session, one request and one answer each. The out-of-range
+    // case replays the fingerprint the server just published, so only the position is wrong.
+    let entries = result["tools"].as_array().unwrap().len();
+    let past_end = client.modern(
+        "tools/list",
+        "2026-07-28",
+        Some(json!({"cursor": cursor_with_offset(entries as u32, fingerprint)})),
+    );
+    assert_eq!(code(&past_end), Some(-32602), "{past_end}");
+    assert_eq!(reason(&past_end), "out_of_range_cursor", "{past_end}");
+
+    let stale = client.modern(
+        "tools/list",
+        "2026-07-28",
+        Some(json!({"cursor": cursor_with_offset(1, "a0ec203a9aedc4e6")})), // same length, first digest byte flipped
+    );
+    assert_eq!(code(&stale), Some(-32602), "{stale}");
+    assert_eq!(reason(&stale), "stale_cursor", "{stale}");
+
+    let malformed = client.modern("tools/list", "2026-07-28", Some(json!({"cursor": "%%%"})));
+    assert_eq!(code(&malformed), Some(-32602), "{malformed}");
+    assert_eq!(reason(&malformed), "invalid_cursor", "{malformed}");
+
+    // Three bad requests must not have cost the session: the catalog and a tool call still answer.
+    let again = client.modern("tools/list", "2026-07-28", None);
+    assert_eq!(
+        again["result"]["_meta"]["io.aitools/catalogFingerprint"], fingerprint,
+        "an unchanged catalog keeps its identity: {again}"
+    );
+    let call = client.modern(
+        "tools/call",
+        "2026-07-28",
+        Some(json!({"name": "text.json_format", "arguments": {"input": "{\"b\":1,\"a\":2}"}})),
+    );
+    assert_eq!(call["result"]["isError"], false, "{call}");
+
+    let stderr = client.finish();
+    assert!(
+        stderr.is_empty(),
+        "a healthy session writes nothing to stderr, got {stderr:?}"
+    );
+}

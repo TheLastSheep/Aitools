@@ -1,0 +1,77 @@
+# SPEC-009-R3e — green capture (2026-12-09)
+# implemented in crates/aitools-cli/src/mcp.rs (Catalog/CatalogEntry/page_catalog + tools/list arm)
+# sha256 src/mcp.rs = 345595290f3d273dc3591f5ec5a5542219fa75a1fc5b3c10995bb3a4839b60b0
+
+## 1. the ten R3e cases
+
+$ cargo test --offline -p aitools-cli --lib r3e
+running 5 tests
+test mcp::tests::spec_009_r3e_orders_the_catalog_by_tool_id_and_pins_descriptor_versions ... ok
+test mcp::tests::spec_009_r3e_a_changed_catalog_invalidates_its_own_cursor ... ok
+test mcp::tests::spec_009_r3e_an_offset_beyond_the_last_entry_is_refused ... ok
+test mcp::tests::spec_009_r3e_pages_a_large_catalog_without_loss_or_repetition ... ok
+test mcp::tests::spec_009_r3e_a_server_issued_cursor_replays_to_the_next_page ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 32 filtered out; finished in 0.01s
+lib_exit=0
+
+$ cargo test --offline -p aitools-cli --test mcp_protocol --test mcp_client_conformance r3e
+running 1 test
+test spec_009_r3e_live_catalog_answers_in_one_page_and_expires_cursors ... ok
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.40s
+running 4 tests
+test spec_009_r3e_a_foreign_fingerprint_cursor_is_reported_as_stale ... ok
+test spec_009_r3e_tools_list_advertises_the_cache_contract_and_fingerprint ... ok
+test spec_009_r3e_a_legacy_tools_list_keeps_the_2025_shape ... ok
+test spec_009_r3e_malformed_cursors_are_invalid_cursor_not_page_one ... ok
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.01s
+integration_exit=0
+
+## 2. independent derivation of the pinned digests
+
+Fixture catalog (tests/mcp_protocol.rs registry_with_text_tools): description == name,
+schema {type,properties.input,required,additionalProperties}; live catalog (src/mcp.rs
+TEXT_TOOLS + builtin_registry): the long descriptions and maxLength 65536. Both fingerprints
+were computed with python3 hashlib/json.dumps before any Rust code existed:
+  fixture fingerprint = 0964d40d90549b3d
+  live    fingerprint = 5fec203a9aedc4e6
+  mixed   fingerprint = 0875a910a3f15be0
+The Rust tests assert these same literals, so agreement is cross-implementation, not self-consistency.
+
+## 3. real subprocess transcript (mcp serve, lockstep, one request per answer)
+
+--> modern tools/list
+    {"id": 1, "result": {"_meta": {"io.aitools/catalogFingerprint": "5fec203a9aedc4e6", "io.modelcontextprotocol/serverInfo": {"name": "aitools", "version": "1.0.0"}}, "cacheScope": "public", "resultType": "complete", "tools": ["text.base64_decode", "text.base64_encode", "text.json_format"], "ttlMs": 300000}}
+--> legacy tools/list
+    {"id": 2, "result": {"tools": ["text.base64_decode", "text.base64_encode", "text.json_format"]}}
+--> malformed cursor
+    {"error": {"code": -32602, "data": {"reason": "invalid_cursor"}, "message": "params.cursor must be base64url over a 4-byte little-endian offset and..."}, "id": 3}
+--> stale cursor
+    {"error": {"code": -32602, "data": {"reason": "stale_cursor"}, "message": "the cursor was issued for a different catalog fingerprint; restart fro..."}, "id": 4}
+--> out-of-range cursor (live fingerprint, offset 3)
+    {"error": {"code": -32602, "data": {"reason": "out_of_range_cursor"}, "message": "the cursor points past the last catalog entry; the catalog changed or ..."}, "id": 5}
+--> catalog still serves afterwards
+    {"id": 6, "result": {"_meta": {"io.aitools/catalogFingerprint": "5fec203a9aedc4e6", "io.modelcontextprotocol/serverInfo": {"name": "aitools", "version": "1.0.0"}}, "cacheScope": "public", "resultType": "complete", "tools": ["text.base64_decode", "text.base64_encode", "text.json_format"], "ttlMs": 300000}}
+--> tool call still works
+    {"id": 7, "result": {"_meta": {"io.modelcontextprotocol/serverInfo": {"name": "aitools", "version": "1.0.0"}}, "content": [{"text": "{\"output\":\"aGk=\"}", "type": "text"}], "isError": false, "structuredContent": {"output": "aGk="}}}
+    exit=0 stderr=''
+
+## 4. full suites
+
+$ cargo test --offline -p aitools-cli
+  CLI total passed = 169
+$ cargo test --offline --workspace
+  workspace total passed = 546
+
+$ cargo fmt --all --check
+  fmt_exit=0
+$ cargo clippy --offline --workspace --all-targets (warning lines, mcp.rs/main.rs only)
+  clippy_done
+$ git tag --points-at HEAD
+$ git status --porcelain
+   M crates/aitools-cli/src/mcp.rs
+   M crates/aitools-cli/tests/mcp_client_conformance.rs
+   M crates/aitools-cli/tests/mcp_protocol.rs
+   M docs/specs/SPEC-009-cli-mcp-skills-and-dsh.md
+   M docs/verification/mcp-external-agent-acceptance.md
+  ?? docs/progress/evidence/2026-12-09-12-r3e-green.txt
+  ?? docs/progress/evidence/2026-12-09-12-r3e-red.txt

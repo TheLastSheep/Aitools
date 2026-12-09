@@ -9,7 +9,9 @@ use aitools_ai::harness::{canonicalize_json, ErrorObservation};
 use aitools_ai::hitl::{GateDecision, PolicyGuard};
 use aitools_ai::registry::{RegisteredTool, ToolRegistry, ToolSource};
 use aitools_core::RiskTier;
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::{CliError, Result};
 
@@ -48,6 +50,240 @@ fn is_executable(tool: &RegisteredTool) -> bool {
         && tool.plugin_id.is_none()
         && tool.risk_tier == RiskTier::Tier0ReadOnly
         && TEXT_TOOLS.iter().any(|(name, _)| *name == tool.name)
+}
+
+/// Upper bound on the entries one `tools/list` answer may carry (`SPEC-009-R3e`).
+///
+/// The bound is a size guard only. Whether a page still fits [`MAX_FRAME_BYTES`] is decided by the
+/// frame writer, not here.
+pub const MAX_TOOLS_PER_PAGE: usize = 64;
+
+/// Cache hint published on a modern-era `tools/list` result (`SPEC-009-R3e`). Five minutes matches
+/// how long a host may reuse a catalog before re-discovering it, and stays well under the
+/// one-hour `server/discover` hint.
+const TOOLS_TTL_MS: u64 = 300_000;
+
+/// Result `_meta` key carrying the catalog identity. `io.modelcontextprotocol/*` is reserved by the
+/// specification, so the adapter publishes its own namespace.
+const META_CATALOG_FINGERPRINT: &str = "io.aitools/catalogFingerprint";
+
+/// Hex characters published per digest, which is also the digest prefix a cursor carries.
+const DIGEST_PREFIX_HEX: usize = 16;
+
+/// Decoded cursor length: `u32` little-endian offset followed by 8 fingerprint bytes.
+const CURSOR_BYTES: usize = 12;
+
+/// Lowercase hex SHA-256 over `bytes`.
+fn digest_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// The leading [`DIGEST_PREFIX_HEX`] characters of a digest, as raw bytes.
+fn digest_prefix_bytes(fingerprint: &str) -> [u8; 8] {
+    let mut prefix = [0u8; 8];
+    for (index, slot) in prefix.iter_mut().enumerate() {
+        *slot = u8::from_str_radix(&fingerprint[index * 2..index * 2 + 2], 16)
+            .expect("digest_hex output is lowercase hex");
+    }
+    prefix
+}
+
+/// The tag half of a `tool_id`. Every source the adapter can list is named here; an unmapped source
+/// yields no entry instead of being served under a borrowed tag.
+fn source_tag(source: ToolSource) -> Option<&'static str> {
+    match source {
+        ToolSource::BuiltinOs => Some("builtin-os"),
+        ToolSource::NativeV2Plugin => Some("native-v2"),
+        ToolSource::RustWasmWit => Some("rust-wasm"),
+        ToolSource::LegacyZToolsSynthesized => Some("legacy-ztools"),
+        ToolSource::ExternalMcp => Some("external-mcp"),
+    }
+}
+
+/// One executable catalog row: the wire descriptor plus the identity the pagination contract keys on.
+#[derive(Debug, Clone)]
+pub(crate) struct CatalogEntry {
+    /// `source_tag + '\u{0}' + name`, the lexicographic sort key.
+    tool_id: String,
+    /// First 16 hex characters of SHA-256 over the canonical descriptor.
+    descriptor_version: String,
+    /// The descriptor exactly as it is written to the client.
+    descriptor: Value,
+}
+
+impl CatalogEntry {
+    /// Derives an entry from a registered tool, canonicalizing the descriptor before hashing it so a
+    /// caller cannot smuggle in key order.
+    pub(crate) fn new(tool: &RegisteredTool) -> Option<Self> {
+        let tag = source_tag(tool.source)?;
+        let descriptor = canonicalize_json(&json!({
+            "description": tool.description,
+            "inputSchema": tool.input_schema,
+            "name": tool.name,
+        }));
+        Some(Self {
+            tool_id: format!("{tag}\u{0}{}", tool.name),
+            descriptor_version: digest_hex(descriptor.to_string().as_bytes())[..DIGEST_PREFIX_HEX]
+                .to_string(),
+            descriptor,
+        })
+    }
+}
+
+/// The full executable catalog and the identity every cursor is bound to.
+#[derive(Debug, Clone)]
+pub(crate) struct Catalog {
+    entries: Vec<CatalogEntry>,
+    fingerprint: String,
+    fingerprint_prefix: [u8; 8],
+}
+
+impl Catalog {
+    /// Orders entries by `tool_id` and derives `catalog_fingerprint` from the ordered
+    /// `tool_id + ':' + descriptor_version` lines. Input order is irrelevant by construction.
+    pub(crate) fn from_entries(mut entries: Vec<CatalogEntry>) -> Self {
+        entries.sort_by(|left, right| left.tool_id.cmp(&right.tool_id));
+        let lines: Vec<String> = entries
+            .iter()
+            .map(|entry| format!("{}:{}", entry.tool_id, entry.descriptor_version))
+            .collect();
+        let fingerprint = digest_hex(lines.join("\n").as_bytes())[..DIGEST_PREFIX_HEX].to_string();
+        let fingerprint_prefix = digest_prefix_bytes(&fingerprint);
+        Self {
+            entries,
+            fingerprint,
+            fingerprint_prefix,
+        }
+    }
+
+    /// Builds the catalog the wire serves: the executable registered tools, keyed by identity.
+    ///
+    /// Membership comes from the `TEXT_TOOLS` allowlist (the registry exposes no enumeration); the
+    /// emitted order never does, because `from_entries` sorts on `tool_id`.
+    fn from_registry(registry: &ToolRegistry) -> Self {
+        Self::from_entries(
+            TEXT_TOOLS
+                .iter()
+                .filter_map(|(name, _)| registry.get(name))
+                .filter(|tool| is_executable(tool))
+                .filter_map(CatalogEntry::new)
+                .collect(),
+        )
+    }
+
+    fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// One served page plus the cursor that reaches the following page, if a following page exists.
+#[derive(Debug)]
+pub(crate) struct CatalogPage {
+    tools: Vec<Value>,
+    next_cursor: Option<String>,
+}
+
+/// Why a `params.cursor` value cannot be served (`SPEC-009-R3e`). Each variant needs different client
+/// behaviour, so they are never collapsed into one reason.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CursorRejection {
+    /// Present, but not a string, empty, not base64url, or not 12 bytes.
+    Invalid,
+    /// Well formed, but bound to a different catalog identity.
+    Stale,
+    /// Bound to this catalog, but positioned past its last entry.
+    OutOfRange,
+}
+
+impl CursorRejection {
+    pub(crate) fn reason(self) -> &'static str {
+        match self {
+            CursorRejection::Invalid => "invalid_cursor",
+            CursorRejection::Stale => "stale_cursor",
+            CursorRejection::OutOfRange => "out_of_range_cursor",
+        }
+    }
+
+    pub(crate) fn message(self) -> &'static str {
+        match self {
+            CursorRejection::Invalid => {
+                "params.cursor must be base64url over a 4-byte little-endian offset and 8 fingerprint bytes"
+            }
+            CursorRejection::Stale => {
+                "the cursor was issued for a different catalog fingerprint; restart from an uncursored tools/list"
+            }
+            CursorRejection::OutOfRange => {
+                "the cursor points past the last catalog entry; the catalog changed or the cursor was not server-issued"
+            }
+        }
+    }
+}
+
+/// Encodes the cursor shape the clause pins: offset then fingerprint prefix, base6url unpadded.
+fn encode_cursor(offset: u32, fingerprint_prefix: [u8; 8]) -> String {
+    let mut bytes = Vec::with_capacity(CURSOR_BYTES);
+    bytes.extend_from_slice(&offset.to_le_bytes());
+    bytes.extend_from_slice(&fingerprint_prefix);
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// Decodes a cursor and checks it against the live catalog identity.
+fn decode_cursor(
+    cursor: &str,
+    fingerprint_prefix: [u8; 8],
+) -> std::result::Result<u32, CursorRejection> {
+    let bytes = URL_SAFE_NO_PAD
+        .decode(cursor)
+        .map_err(|_| CursorRejection::Invalid)?;
+    if bytes.len() != CURSOR_BYTES {
+        return Err(CursorRejection::Invalid);
+    }
+    if bytes[4..] != fingerprint_prefix {
+        return Err(CursorRejection::Stale);
+    }
+    let mut offset = [0u8; 4];
+    offset.copy_from_slice(&bytes[..4]);
+    Ok(u32::from_le_bytes(offset))
+}
+
+/// Serves `params.cursor` against `catalog`. `Value::Null` covers both an absent and an explicit null
+/// cursor, which the clause defines as the first page.
+///
+/// @example let page = page_catalog(&catalog, &Value::Null, MAX_TOOLS_PER_PAGE).unwrap();
+pub(crate) fn page_catalog(
+    catalog: &Catalog,
+    cursor: &Value,
+    page_size: usize,
+) -> std::result::Result<CatalogPage, CursorRejection> {
+    let offset = match cursor {
+        Value::String(text) => {
+            let requested = decode_cursor(text, catalog.fingerprint_prefix)?;
+            usize::try_from(requested).unwrap_or(usize::MAX)
+        }
+        Value::Null => 0,
+        _ => return Err(CursorRejection::Invalid),
+    };
+    if catalog.is_empty() || offset >= catalog.entries.len() {
+        return Err(CursorRejection::OutOfRange);
+    }
+    let end = offset
+        .saturating_add(page_size.max(1))
+        .min(catalog.entries.len());
+    let tools = catalog.entries[offset..end]
+        .iter()
+        .map(|entry| entry.descriptor.clone())
+        .collect();
+    // A Vec's length always fits `u32` on the platforms this CLI ships, so the end index is a valid
+    // next-page offset rather than a silently clamped one.
+    let next_cursor = (end < catalog.entries.len())
+        .then(|| encode_cursor(end as u32, catalog.fingerprint_prefix));
+    Ok(CatalogPage { tools, next_cursor })
 }
 
 fn tool_error(code: &str, message: &str, remediation: &str) -> Value {
@@ -410,19 +646,33 @@ pub fn handle_mcp_request(
             })
         }
         "tools/list" => {
-            let tools: Vec<Value> = TEXT_TOOLS
-                .iter()
-                .filter_map(|(name, _)| registry.get(name))
-                .filter(|tool| is_executable(tool))
-                .map(|tool| {
-                    canonicalize_json(&json!({
-                        "name": tool.name,
-                        "description": tool.description,
-                        "inputSchema": tool.input_schema
-                    }))
-                })
-                .collect();
-            json!({"tools": tools})
+            let catalog = Catalog::from_registry(registry);
+            let cursor = params
+                .get("cursor")
+                .cloned()
+                .unwrap_or(Value::Null);
+            let page = match page_catalog(&catalog, &cursor, MAX_TOOLS_PER_PAGE) {
+                Ok(page) => page,
+                Err(rejection) => {
+                    return Some(invalid_params_with_reason(
+                        &id,
+                        rejection.reason(),
+                        rejection.message(),
+                    ))
+                }
+            };
+            let mut result = json!({"tools": page.tools});
+            if let Some(next_cursor) = page.next_cursor {
+                result["nextCursor"] = json!(next_cursor);
+            }
+            if era == Era::Modern {
+                // A 2026-07-28 result is a paginated, cacheable one; the legacy shape above is not.
+                result["resultType"] = json!("complete");
+                result["ttlMs"] = json!(TOOLS_TTL_MS);
+                result["cacheScope"] = json!("public");
+                result["_meta"] = json!({META_CATALOG_FINGERPRINT: catalog.fingerprint});
+            }
+            result
         }
         "tools/call" => {
             let Some(name) = params
@@ -458,10 +708,14 @@ pub fn handle_mcp_request(
     };
     if era == Era::Modern {
         if let Some(object) = result.as_object_mut() {
-            object.insert(
-                "_meta".to_string(),
-                json!({META_SERVER_INFO: server_info()}),
-            );
+            // `tools/list` may already carry the catalog identity in `_meta`; merge rather than
+            // replace, or one of the two keys disappears from the answer.
+            let mut meta = match object.remove("_meta") {
+                Some(Value::Object(existing)) => existing,
+                _ => serde_json::Map::new(),
+            };
+            meta.insert(META_SERVER_INFO.to_string(), json!(server_info()));
+            object.insert("_meta".to_string(), Value::Object(meta));
         }
     }
     Some(json!({"jsonrpc": "2.0", "id": id, "result": result}))
@@ -786,6 +1040,302 @@ mod tests {
         assert_eq!(
             unsupported_version(&json!(1), "1900-01-01")["error"]["data"]["supported"],
             json!(SUPPORTED_PROTOCOL_VERSIONS)
+        );
+    }
+
+    /// A registered tool with a caller-chosen description, so a synthetic catalog can vary identity
+    /// and descriptor text independently.
+    fn synthetic_tool(name: &str, description: &str, source: ToolSource) -> RegisteredTool {
+        RegisteredTool {
+            name: name.into(),
+            plugin_id: None,
+            source,
+            risk_tier: RiskTier::Tier0ReadOnly,
+            description: description.into(),
+            input_schema: json!({"type": "object"}),
+            skill_markdown: None,
+        }
+    }
+
+    /// The three-entry mixed-source catalog used by the identity cases. Hand-worked digests below come
+    /// from `python3` (`hashlib` + `json.dumps(separators=(',',':'), sort_keys=True)`) over the
+    /// canonical descriptor, not from this module.
+    fn mixed_catalog() -> Catalog {
+        Catalog::from_entries(
+            [
+                ("native-v2", "text.base64_decode", "d-other"),
+                ("builtin-os", "text.base64_decode", "d-dup"),
+                ("builtin-os", "a", "d-a"),
+            ]
+            .iter()
+            .filter_map(|(tag, name, description)| {
+                let source = match *tag {
+                    "builtin-os" => ToolSource::BuiltinOs,
+                    _ => ToolSource::NativeV2Plugin,
+                };
+                CatalogEntry::new(&synthetic_tool(name, description, source))
+            })
+            .collect(),
+        )
+    }
+
+    /// A catalog of `count` entries whose names sort predictably (`tool-0000`..).
+    fn large_catalog(count: usize) -> Catalog {
+        Catalog::from_entries(
+            (0..count)
+                .filter_map(|index| {
+                    CatalogEntry::new(&synthetic_tool(
+                        &format!("tool-{index:04}"),
+                        &format!("description {index}"),
+                        ToolSource::BuiltinOs,
+                    ))
+                })
+                .collect(),
+        )
+    }
+
+    fn page_names(page: &CatalogPage) -> Vec<String> {
+        page.tools
+            .iter()
+            .map(|tool| tool["name"].as_str().expect("named descriptor").to_string())
+            .collect()
+    }
+
+    /// Builds the documented cursor frame with the base64 crate directly, so the paging code's own
+    /// encoder is never used to produce the expectation.
+    fn cursor_at(offset: u32, catalog: &Catalog) -> String {
+        let mut bytes = offset.to_le_bytes().to_vec();
+        bytes.extend_from_slice(&catalog.fingerprint_prefix);
+        URL_SAFE_NO_PAD.encode(bytes)
+    }
+
+    #[test]
+    fn spec_009_r3e_orders_the_catalog_by_tool_id_and_pins_descriptor_versions() {
+        let catalog = mixed_catalog();
+        let ids: Vec<&str> = catalog
+            .entries
+            .iter()
+            .map(|entry| entry.tool_id.as_str())
+            .collect();
+        // Source tag first, then name: the two `text.base64_decode` tools stay separate and the
+        // insertion order (native-v2 first) is not what the caller sees.
+        assert_eq!(
+            ids,
+            vec![
+                "builtin-os\u{0}a",
+                "builtin-os\u{0}text.base64_decode",
+                "native-v2\u{0}text.base64_decode"
+            ],
+            "identity order is source tag then name, never insertion order: {ids:?}"
+        );
+        let versions: Vec<&str> = catalog
+            .entries
+            .iter()
+            .map(|entry| entry.descriptor_version.as_str())
+            .collect();
+        assert_eq!(
+            versions,
+            vec!["46a1e63d3b0879ce", "46abceababc6e34f", "d2441155e861c85c"],
+            "descriptor versions are independent derivation over the canonical descriptor: {versions:?}"
+        );
+        assert_eq!(
+            catalog.fingerprint, "0875a910a3f15be0",
+            "the aggregate identity must match the independent derivation"
+        );
+        // Same name in two sources cannot collapse into one entry.
+        assert_ne!(versions[1], versions[2]);
+        // Descriptor text is part of the identity, so a rename is not invisible.
+        let renamed = Catalog::from_entries(vec![CatalogEntry::new(&synthetic_tool(
+            "a",
+            "d-a-changed",
+            ToolSource::BuiltinOs,
+        ))
+        .expect("entry")]);
+        assert_ne!(renamed.entries[0].descriptor_version, "46a1e63d3b0879ce");
+    }
+
+    #[test]
+    fn spec_009_r3e_pages_a_large_catalog_without_loss_or_repetition() {
+        let catalog = large_catalog(130);
+        assert_eq!(MAX_TOOLS_PER_PAGE, 64, "the clause pins the page bound");
+        let mut seen: Vec<String> = Vec::new();
+        let mut cursor = Value::Null;
+        let mut pages = 0usize;
+        loop {
+            let page =
+                page_catalog(&catalog, &cursor, MAX_TOOLS_PER_PAGE).unwrap_or_else(|rejection| {
+                    panic!("page {pages} rejected with {:?}", rejection.reason())
+                });
+            assert!(
+                page.tools.len() <= MAX_TOOLS_PER_PAGE,
+                "page bound exceeded"
+            );
+            seen.extend(page_names(&page));
+            pages += 1;
+            match page.next_cursor {
+                Some(next) => cursor = json!(next),
+                None => break,
+            }
+            assert!(pages < 10, "traversal must terminate, got {pages} pages");
+        }
+        assert_eq!(pages, 3, "130 entries at 64 per page is 64 + 64 + 2");
+        assert_eq!(seen.len(), 130, "no entry lost or duplicated across pages");
+        assert_eq!(
+            seen,
+            (0..130)
+                .map(|index| format!("tool-{index:04}"))
+                .collect::<Vec<String>>(),
+            "pages must follow the identity order exactly once"
+        );
+    }
+
+    #[test]
+    fn spec_009_r3e_a_server_issued_cursor_replays_to_the_next_page() {
+        let catalog = large_catalog(130);
+        let first = page_catalog(&catalog, &Value::Null, MAX_TOOLS_PER_PAGE).expect("first page");
+        let next = first
+            .next_cursor
+            .clone()
+            .expect("more entries follow page one");
+        let second =
+            page_catalog(&catalog, &json!(next), MAX_TOOLS_PER_PAGE).unwrap_or_else(|rejection| {
+                panic!(
+                    "a server-issued cursor must be accepted: {}",
+                    rejection.reason()
+                )
+            });
+        assert_eq!(
+            page_names(&second).first().map(String::as_str),
+            Some("tool-0064")
+        );
+        assert_eq!(second.tools.len(), 64);
+        assert!(
+            second.next_cursor.is_some(),
+            "entries remain after page two"
+        );
+
+        // And the last page carries no cursor member at all, so a client loop stops.
+        let third = page_catalog(
+            &catalog,
+            &json!(second.next_cursor.unwrap()),
+            MAX_TOOLS_PER_PAGE,
+        )
+        .expect("third page");
+        assert_eq!(third.tools.len(), 2);
+        assert!(
+            third.next_cursor.is_none(),
+            "the final page must not advertise a cursor"
+        );
+
+        // The three-tool catalog never issues a cursor in the first place.
+        let small = mixed_catalog();
+        let only = page_catalog(&small, &Value::Null, MAX_TOOLS_PER_PAGE).expect("single page");
+        assert_eq!(only.tools.len(), 3);
+        assert!(only.next_cursor.is_none(), "{only:?}");
+    }
+
+    #[test]
+    fn spec_009_r3e_a_changed_catalog_invalidates_its_own_cursor() {
+        let catalog = mixed_catalog();
+        let page = page_catalog(&catalog, &Value::Null, 2).expect("two of three entries");
+        let cursor = page.next_cursor.expect("a third entry follows");
+
+        // Same three names, one description edited: the cursor from before must not resume into it.
+        let edited = Catalog::from_entries(
+            [
+                CatalogEntry::new(&synthetic_tool("a", "d-a", ToolSource::BuiltinOs)),
+                CatalogEntry::new(&synthetic_tool(
+                    "text.base64_decode",
+                    "d-dup-edited",
+                    ToolSource::BuiltinOs,
+                )),
+                CatalogEntry::new(&synthetic_tool(
+                    "text.base64_decode",
+                    "d-other",
+                    ToolSource::NativeV2Plugin,
+                )),
+            ]
+            .into_iter()
+            .flatten()
+            .collect(),
+        );
+        assert_ne!(
+            edited.fingerprint, catalog.fingerprint,
+            "the edit must move the identity"
+        );
+        assert_eq!(
+            page_catalog(&edited, &json!(cursor), MAX_TOOLS_PER_PAGE)
+                .err()
+                .map(|rejection| rejection.reason()),
+            Some("stale_cursor"),
+            "a stale cursor is reported as stale, never as page one and never as an empty end of list"
+        );
+
+        // Dropping an entry moves the identity the same way.
+        let shrunk = Catalog::from_entries(vec![CatalogEntry::new(&synthetic_tool(
+            "a",
+            "d-a",
+            ToolSource::BuiltinOs,
+        ))
+        .expect("entry")]);
+        assert_eq!(
+            page_catalog(&shrunk, &json!(cursor), MAX_TOOLS_PER_PAGE)
+                .err()
+                .map(|rejection| rejection.reason()),
+            Some("stale_cursor"),
+            "a cursor cannot survive a catalog that shrank"
+        );
+    }
+
+    #[test]
+    fn spec_009_r3e_an_offset_beyond_the_last_entry_is_refused() {
+        let catalog = mixed_catalog();
+        // The last valid position on a three-entry catalog is index 2.
+        let last = page_catalog(&catalog, &json!(cursor_at(2, &catalog)), MAX_TOOLS_PER_PAGE)
+            .expect("the final entry is a real page");
+        assert_eq!(page_names(&last), vec!["text.base64_decode".to_string()]);
+        assert!(last.next_cursor.is_none(), "nothing follows the last entry");
+
+        assert_eq!(
+            page_catalog(&catalog, &json!(cursor_at(3, &catalog)), MAX_TOOLS_PER_PAGE)
+                .err()
+                .map(|rejection| rejection.reason()),
+            Some("out_of_range_cursor"),
+            "one past the last entry is an error, not an empty page"
+        );
+        assert_eq!(
+            page_catalog(
+                &catalog,
+                &json!(cursor_at(u32::MAX, &catalog)),
+                MAX_TOOLS_PER_PAGE
+            )
+            .err()
+            .map(|rejection| rejection.reason()),
+            Some("out_of_range_cursor"),
+            "a huge offset must not wrap into a valid page"
+        );
+
+        // Right length, wrong fingerprint bytes: stale wins over the position check.
+        let foreign = {
+            let mut bytes = 0u32.to_le_bytes().to_vec();
+            bytes.extend_from_slice(&[9u8; 8]);
+            URL_SAFE_NO_PAD.encode(bytes)
+        };
+        assert_eq!(
+            page_catalog(&catalog, &json!(foreign), MAX_TOOLS_PER_PAGE)
+                .err()
+                .map(|rejection| rejection.reason()),
+            Some("stale_cursor")
+        );
+
+        // An empty catalog has no page to serve, so even offset zero is out of range.
+        let empty = Catalog::from_entries(Vec::new());
+        assert_eq!(
+            page_catalog(&empty, &Value::Null, MAX_TOOLS_PER_PAGE)
+                .err()
+                .map(|rejection| rejection.reason()),
+            Some("out_of_range_cursor"),
+            "a null cursor on an empty catalog must not fabricate a page"
         );
     }
 }

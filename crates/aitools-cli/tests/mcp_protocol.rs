@@ -795,3 +795,214 @@ fn spec_009_r3b_real_subprocess_survives_oversized_and_malformed_input() {
         );
     }
 }
+
+/// Catalog fingerprint for `registry_with_text_tools()`, derived **outside this repository**:
+/// SHA-256 over the identity-ordered `tool_id + ':' + descriptor_version` lines, where each
+/// `descriptor_version` is SHA-256 over the compact, key-sorted canonical JSON of that tool
+/// (`python3` + `hashlib`/`json.dumps(separators=(',',':'), sort_keys=True)`). It is a hand-worked
+/// expectation, not a value produced by the code under test.
+const FIXTURE_CATALOG_FINGERPRINT: &str = "0964d40d90549b3d";
+
+/// Parses the 8 hex bytes the clause puts inside a cursor. std `from_str_radix`, so decoding the
+/// expectation never leans on the implementation's own digest rendering.
+fn digest_prefix(text: &str) -> [u8; 8] {
+    assert_eq!(
+        text.len(),
+        16,
+        "a fingerprint prefix is 8 hex bytes: {text}"
+    );
+    let mut out = [0u8; 8];
+    for (index, slot) in out.iter_mut().enumerate() {
+        *slot = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16)
+            .unwrap_or_else(|error| panic!("hex byte in {text}: {error}"));
+    }
+    out
+}
+
+/// Builds a cursor exactly as SPEC-009-R3e describes it: `u32` little-endian offset followed by the
+/// first 8 digest bytes, base64url without padding. Hand-built so a broken encoder cannot agree with
+/// a broken decoder inside the same test.
+fn hand_cursor(offset: u32, fingerprint_prefix_hex: &str) -> String {
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+    let mut bytes = offset.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&digest_prefix(fingerprint_prefix_hex));
+    URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// `tools/list` with `params.cursor`. `version` of `None` keeps the request legacy-era. The cursor
+/// belongs in `params`, never in `_meta`, so the frame is written out here instead of via `modern`.
+fn tools_list_with_cursor(version: Option<&str>, cursor: Value) -> Value {
+    let mut request =
+        json!({"jsonrpc": "2.0", "id": 9, "method": "tools/list", "params": {"cursor": cursor}});
+    if let Some(version) = version {
+        request["params"]["_meta"] = json!({
+            "io.modelcontextprotocol/protocolVersion": version,
+            "io.modelcontextprotocol/clientCapabilities": {}
+        });
+    }
+    request
+}
+
+#[test]
+fn spec_009_r3e_tools_list_advertises_the_cache_contract_and_fingerprint() {
+    let registry = registry_with_text_tools();
+    let guard = PolicyGuard::new();
+    let ask = || {
+        handle_mcp_request(
+            &registry,
+            &guard,
+            &modern(json!("2026-07-28"), "tools/list", json!({})),
+        )
+        .expect("tools/list must be answered")
+    };
+    let response = ask();
+    let result = &response["result"];
+
+    assert_eq!(
+        result["resultType"], "complete",
+        "a full page is a complete result: {response}"
+    );
+    assert_eq!(
+        result["cacheScope"], "public",
+        "the catalog is not per-user: {response}"
+    );
+    let ttl_ms = result["ttlMs"]
+        .as_u64()
+        .unwrap_or_else(|| panic!("ttlMs must be a number: {response}"));
+    assert!(
+        (1_000..=86_400_000).contains(&ttl_ms),
+        "ttlMs outside the sane window: {ttl_ms}"
+    );
+    assert!(
+        result.get("nextCursor").is_none(),
+        "a catalog at or below the page bound must carry no cursor member at all: {response}"
+    );
+
+    // The fixture registers json_format, base64_encode, base64_decode; identity order is the reverse.
+    let names: Vec<&str> = result["tools"]
+        .as_array()
+        .expect("tools is an array")
+        .iter()
+        .map(|tool| tool["name"].as_str().expect("named tool"))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "text.base64_decode",
+            "text.base64_encode",
+            "text.json_format"
+        ],
+        "{response}"
+    );
+
+    // The fingerprint is computed over identity-ordered descriptor digests, so it pins the ordering
+    // as well as the hashing: a registry-order leak or a changed schema changes this literal.
+    assert_eq!(
+        result["_meta"]["io.aitools/catalogFingerprint"], FIXTURE_CATALOG_FINGERPRINT,
+        "the published fingerprint must equal the independently derived one: {response}"
+    );
+    assert_eq!(
+        ask()["result"]["_meta"]["io.aitools/catalogFingerprint"],
+        FIXTURE_CATALOG_FINGERPRINT,
+        "the same catalog must produce the same fingerprint twice"
+    );
+}
+
+#[test]
+fn spec_009_r3e_a_legacy_tools_list_keeps_the_2025_shape() {
+    let registry = registry_with_text_tools();
+    let guard = PolicyGuard::new();
+    let legacy = handle_mcp_request(
+        &registry,
+        &guard,
+        &json!({"jsonrpc": "2.0", "id": 4, "method": "tools/list"}),
+    )
+    .expect("tools/list must be answered");
+    let result = &legacy["result"];
+    assert_eq!(result["tools"].as_array().unwrap().len(), 3, "{legacy}");
+    for modern_only in ["resultType", "ttlMs", "cacheScope", "nextCursor", "_meta"] {
+        assert!(
+            result.get(modern_only).is_none(),
+            "the 2025-11-25 result shape has no {modern_only}: {result}"
+        );
+    }
+
+    // An explicit null cursor means "first page", not "invalid cursor", on both eras.
+    for version in [Some("2026-07-28"), None] {
+        let response = handle_mcp_request(
+            &registry,
+            &guard,
+            &tools_list_with_cursor(version, Value::Null),
+        )
+        .expect("tools/list must be answered");
+        assert!(
+            response.get("error").is_none(),
+            "an absent cursor is the first page: {response}"
+        );
+        assert_eq!(
+            response["result"]["tools"].as_array().unwrap().len(),
+            3,
+            "{response}"
+        );
+    }
+}
+
+#[test]
+fn spec_009_r3e_malformed_cursors_are_invalid_cursor_not_page_one() {
+    let registry = registry_with_text_tools();
+    let guard = PolicyGuard::new();
+    let cases: [(&str, Value); 5] = [
+        ("not_a_string", json!(42)),
+        ("empty_string", json!("")),
+        ("not_base64url", json!("@@@@")),
+        ("too_short", json!("aGVsbG8")), // 5 bytes, a cursor is 12
+        ("too_long", json!("aGVsbG8gd29ybGQhY2hlY2t0aGlz")), // 20 bytes
+    ];
+    for (label, cursor) in cases {
+        for version in [Some("2026-07-28"), None] {
+            let response = handle_mcp_request(
+                &registry,
+                &guard,
+                &tools_list_with_cursor(version, cursor.clone()),
+            )
+            .unwrap_or_else(|| panic!("[{label}/{version:?}] a cursor must be answered"));
+            assert_eq!(
+                error_code(&response),
+                -32602,
+                "[{label}/{version:?}] {response}"
+            );
+            assert_eq!(
+                response["error"]["data"]["reason"], "invalid_cursor",
+                "[{label}/{version:?}] a malformed cursor is a encoding problem, not a moved catalog: {response}"
+            );
+            assert!(
+                response.get("result").is_none(),
+                "[{label}/{version:?}] a rejected cursor must not also serve a page: {response}"
+            );
+        }
+    }
+}
+
+#[test]
+fn spec_009_r3e_a_foreign_fingerprint_cursor_is_reported_as_stale() {
+    let registry = registry_with_text_tools();
+    let guard = PolicyGuard::new();
+    // Well-formed 12 bytes, but the catalog identity it carries is not this one: the leading digest
+    // byte is flipped. The catalog has 3 entries, so offset 64 would also be past the end — a stale
+    // cursor must be reported as stale, never as an empty final page.
+    let foreign = hand_cursor(64, "f664d40d90549b3d");
+    for version in [Some("2026-07-28"), None] {
+        let response = handle_mcp_request(
+            &registry,
+            &guard,
+            &tools_list_with_cursor(version, json!(foreign.clone())),
+        )
+        .expect("tools/list must be answered");
+        assert_eq!(error_code(&response), -32602, "[{version:?}] {response}");
+        assert_eq!(
+            response["error"]["data"]["reason"], "stale_cursor",
+            "[{version:?}] a cursor from another catalog must say the catalog moved: {response}"
+        );
+        assert!(response.get("result").is_none(), "[{version:?}] {response}");
+    }
+}

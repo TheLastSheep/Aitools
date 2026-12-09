@@ -1,0 +1,189 @@
+# SPEC-009-R3e final-tree gate (2026-12-09)
+# run on the working tree after all node-12 edits; raw per-target readings below
+head_before=dc44cba branch=codex/compat-gaps
+sha256_src_mcp=345595290f3d273d…
+
+## Rust gates (post cargo fmt --all)
+fmt_exit=0
+clippy_exit=0
+clippy_warning_or_error_lines=4
+doc_exit=0
+doc_unresolved_or_error_lines=0
+workspace_test_exit=0
+result_summaries=59
+workspace passed=546 failed=0 ignored=0
+
+## R3e targets (literal per-target loop, --no-fail-fast)
+target=mcp_client_conformance exit=0 passed=6 failed=0 ignored=0
+target=mcp_protocol exit=0 passed=19 failed=0 ignored=0
+target=mcp_execution exit=0 passed=5 failed=0 ignored=0
+target=lib exit=0 passed=37 failed=0 ignored=0
+r3e_case_names=10
+  spec_009_r3e_a_changed_catalog_invalidates_its_own_cursor
+  spec_009_r3e_a_foreign_fingerprint_cursor_is_reported_as_stale
+  spec_009_r3e_a_legacy_tools_list_keeps_the_2025_shape
+  spec_009_r3e_a_server_issued_cursor_replays_to_the_next_page
+  spec_009_r3e_an_offset_beyond_the_last_entry_is_refused
+  spec_009_r3e_live_catalog_answers_in_one_page_and_expires_cursors
+  spec_009_r3e_malformed_cursors_are_invalid_cursor_not_page_one
+  spec_009_r3e_orders_the_catalog_by_tool_id_and_pins_descriptor_versions
+  spec_009_r3e_pages_a_large_catalog_without_loss_or_repetition
+  spec_009_r3e_tools_list_advertises_the_cache_contract_and_fingerprint
+
+## Renderer (false-green command kept beside the real one, node-10/11 lesson)
+pnpm_test_exit=0 pnpm_test_output_bytes=0
+package_test_scripts=['build', 'check', 'dev']
+renderer_node_test_exit=0
+svelte_check_exit=0
+  complaint_lines=       0
+  Getting Svelte diagnostics...
+  
+  svelte-check found 0 errors and 0 warnings
+build_exit=0
+  dist/assets/index-CLSNxF_3.js    176.97 kB │ gzip: 58.14 kB
+  ✓ built in 791ms
+sdk_typecheck_exit=0 sdk_typecheck_output_bytes=705
+
+## Harness replay and plugin audit (literal per-item loops)
+  ok   tests/traces/agent_hitl.ztrace
+  ok   tests/traces/builtin_ecosystem.ztrace
+  ok   tests/traces/legacy_sync.ztrace
+  ok   tests/traces/sdk_telemetry.ztrace
+  ok   tests/traces/wake_context.ztrace
+  ok   tests/traces/wasm_devtools.ztrace
+replay_ok=6 replay_fail=0
+  ok   plugins/builtin/clipboard-history
+  ok   plugins/builtin/dev-docs-reference
+  ok   plugins/builtin/json-codec
+  ok   plugins/builtin/terminal-launchpad
+  ok   plugins/builtin/timestamp-calc
+  ok   plugins/builtin/translation
+  ok   examples/plugins/aitools-plugin-devtools
+  ok   examples/plugins/aitools-plugin-smart-clip
+audit_ok=8 audit_fail=0
+
+## Provenance and hygiene
+bench_exit=0
+  1200-feature search: P50=987us, P99=1456us (budget: <= 5000us)
+  LMDB get_doc:        P50=0us, P99=1us (SPEC-000 P50 <= 300us, P99 <= 5000us)
+diff_check_exit=0
+tags= tag_count=0
+all_tags=v1.0.0 v1.0.0-rc.1 
+status_porcelain_lines=8
+   M crates/aitools-cli/src/mcp.rs
+   M crates/aitools-cli/tests/mcp_client_conformance.rs
+   M crates/aitools-cli/tests/mcp_protocol.rs
+   M docs/specs/SPEC-009-cli-mcp-skills-and-dsh.md
+   M docs/verification/mcp-external-agent-acceptance.md
+  ?? docs/progress/evidence/2026-12-09-12-r3e-green.txt
+  ?? docs/progress/evidence/2026-12-09-12-r3e-mutations.txt
+  ?? docs/progress/evidence/2026-12-09-12-r3e-red.txt
+head=dc44cba upstream=dc44cba
+ahead=0 behind=0
+
+## Checklist item recount (46 = 32 automated / 5 source-only / 9 blocked)
+rows_matched=39 ids=39 unique_ids=39
+by_status={'automated': 31, 'blocked': 3, 'source-only': 5}
+ids=A1 A2 A3 A4 A5 A6 A7 A8 B1 B2 B5 B6 B7 B8 B9 B10 B11 B12 B13 B14 B15 C1 C2 C3 C4 C5 C6 C7 C8 C8b C9 C10 C11 D1 D2 D3 D4 D5 D6
+duplicated_rows=[]
+
+## Corrected readings (three gate-script defects found after the first pass)
+
+The first pass above was produced by /tmp/r3e_val.sh and contains three **script-side**
+readings that were wrong or vacuous. None of them is a claim about the implementation; each
+was re-run and is restated here. This is the material that node 13 (executable gate script)
+is supposed to eliminate, so it is kept verbatim rather than edited out of the log.
+
+1. `## Renderer` printed no test counts. The script grepped `^# (tests|pass|fail) `, but this
+   Node version reports with an `i` prefix (`ℹ tests 80`). The run itself was green.
+2. `sdk_typecheck_exit=0 sdk_typecheck_output_bytes=705` is a **false green**. `npx --no-install
+   tsc --noEmit` inside `packages/aitools-sdk` resolved npm's placeholder binary, which prints
+   "This is not the tsc command you are looking for" and exits without type-checking. 705 bytes
+   of output was the tell; exit 0 was not. The package's own script is the one that works.
+3. `audit_ok=8` under-counted. The loop only accepted `aitools.manifest.json`; three fixtures
+   (`plugins/builtin/snipaste-legacy`, `plugins/builtin/todo-legacy`,
+   `examples/plugins/legacy-color-sample`) ship a legacy `plugin.json` instead, so they were
+   skipped silently rather than failing.
+4. The recount in the previous section is wrong for two reasons: the id group
+   `([A-E]\d+[a-z]?)(?:/…)*` captured only the **first** id of the shared `**B2/B3/B4 · …**`
+   row (so B3/B4 were missing), and it never looked at §6, where the six `blocked` items are
+   table rows (`| E1 | …`), not bold rows.
+
+### Re-run readings
+
+renderer node --test tests/*.test.ts (in packages/renderer-svelte):
+  ℹ tests 80
+  ℹ suites 0
+  ℹ pass 80
+  ℹ fail 0
+  ℹ cancelled 0
+  ℹ skipped 0
+  ℹ todo 0
+  renderer_exit=0
+
+sdk typecheck via the package script (`npm run typecheck` in packages/aitools-sdk), and the
+resolved compiler proven separately so the green cannot be a stub:
+  sdk_typecheck_exit=0 sdk_typecheck_output_bytes=281 (npm banner only, tsc silent)
+  resolved_compiler=Version 5.9.3
+
+plugin audit with both manifest shapes accepted:
+  audit_ok=11 audit_fail=0
+  (the 11 per-item ok lines are the 8 above plus snipaste-legacy, todo-legacy, legacy-color-sample)
+
+full CLI suite, `cargo test --offline -p aitools-cli --all-features --no-fail-fast`:
+  cli_exit=0 passed=169 failed=0 ignored=0 result_summaries=20
+  r3e_cases_observed_ok=10 (5 mcp::tests + 4 mcp_protocol + 1 mcp_client_conformance)
+
+### Checklist recount, corrected
+  bold_rows_matched=39  id_tokens_expanded=40  c8b_excluded=1  e_table_rows=6
+  total_items=46 unique=46 duplicated=[]
+  by_status: automated=32 source-only=5 blocked=9
+    section A: 8 items  {'automated': 7, 'blocked': 1}
+    section B: 15 items  {'automated': 11, 'source-only': 2, 'blocked': 2}
+    section C: 11 items  {'automated': 10, 'source-only': 1}
+    section D: 6 items  {'automated': 4, 'source-only': 2}
+    section E: 6 items  {'blocked': 6}
+  expected_per_doc_line30 = 8 + 15 + 11 + 6 + 6 = 46 -> [8, 15, 11, 6, 6] match: True
+  expected_summary_table   = 32 / 5 / 9 -> match: True
+
+## Final-state provenance (appended after the documentation edits that followed the gate run)
+
+The gate block above was captured with src/mcp.rs and the two test files already final; the Rust and
+TypeScript tree did not change afterwards. What follows is the byte-level state at commit time.
+
+git status --short:
+   M README.md
+   M crates/aitools-cli/src/mcp.rs
+   M crates/aitools-cli/tests/mcp_client_conformance.rs
+   M crates/aitools-cli/tests/mcp_protocol.rs
+   M docs/README.md
+   M docs/design/agent-native-execution-issues/06-progressive-discovery.md
+   M docs/design/agent-native-execution-roadmap.md
+   M docs/progress/README.md
+   M docs/specs/SPEC-009-cli-mcp-skills-and-dsh.md
+   M docs/verification/mcp-external-agent-acceptance.md
+  ?? docs/progress/2026-12-09-12-r3e-pagination.md
+  ?? docs/progress/evidence/2026-12-09-12-r3e-green.txt
+  ?? docs/progress/evidence/2026-12-09-12-r3e-mutations.txt
+  ?? docs/progress/evidence/2026-12-09-12-r3e-red.txt
+  ?? docs/progress/evidence/2026-12-09-12-r3e-validation.txt
+
+final hashes (sha256):
+  345595290f3d273dc3591f5ec5a5542219fa75a1fc5b3c10995bb3a4839b60b0  crates/aitools-cli/src/mcp.rs
+  0aa4f7ae5308fef36066a6cc18a28c5b9823bcee8878fadb1ce66b7e7c759ae7  crates/aitools-cli/tests/mcp_protocol.rs
+  2ce7c34775ae0a626328e5a277e8b26a7974bfb8e2037f6ec0f4de25542f1025  crates/aitools-cli/tests/mcp_client_conformance.rs
+  8eace549a3b916ae38c569dc10d9446d1486d13bd89ffe81ba58a11da355a9ed  docs/specs/SPEC-009-cli-mcp-skills-and-dsh.md
+  857d4ff3c677c32f0637b235497e9debf56c4239dd313f91fcf166a6b62d03a9  docs/verification/mcp-external-agent-acceptance.md
+  883808a753f20249914ff1d34b673fa8ee56f89c253efb09ed76ade431098472  docs/progress/2026-12-09-12-r3e-pagination.md
+  35e55097937c5ec19c1e5bb19102d443f85aed61e3f5ecba21a2121bea0601ae  docs/progress/README.md
+  496023fdfad060d9941420763b9ff035c1649f9354177c0acea44f78729423c7  docs/README.md
+  d5a79a6f7958b8538daa4cde179f743c6c44412bd6cc050c118ee3cb56fccd89  README.md
+  d1f768992ed0a01b9a2369e6b281ee9e9af7adf440a646b81f722f94d13b44f2  docs/design/agent-native-execution-roadmap.md
+  080182bb0a3d2969727ba3c7ddcd7b355e17c19c086cbda5c23cdd3a95737419  docs/design/agent-native-execution-issues/06-progressive-discovery.md
+
+fmt_check_exit(final)=0
+diff_check_exit(final)=0
+links_checked=172 broken=0 files=12
+links_exit=0
+tags_on_head=0  all_tags=v1.0.0 v1.0.0-rc.1 
+branch=codex/compat-gaps  head=dc44cba  upstream=dc44cba

@@ -1,0 +1,122 @@
+# SPEC-009-R3e — red capture before implementation (2026-12-09)
+# repo HEAD dc44cba on codex/compat-gaps; no Rust src/ file is modified by this node yet
+# working-tree src/ vs HEAD: identical
+# sha256 crates/aitools-cli/src/mcp.rs = 26d0480edb4af96b1103eacd74ad94ddd7f3f9c0b21466079a021717a23a5db2
+# sha256 crates/aitools-cli/src/main.rs = ea60d47823425ba530b496965b29b0b1d162d4bd147e2ea3c99f2236db733510
+# new test files only:  M crates/aitools-cli/tests/mcp_client_conformance.rs  M crates/aitools-cli/tests/mcp_protocol.rs  M docs/specs/SPEC-009-cli-mcp-skills-and-dsh.md ?? docs/progress/evidence/2026-12-09-12-r3e-red.txt 
+
+$ cargo test --offline -p aitools-cli --test mcp_protocol r3e
+warning: unused workspace dependency `enigo`
+  --> Cargo.toml:37:1
+   |
+37 | enigo = "0.3"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `enigo`
+warning: unused workspace dependency `xcap`
+  --> Cargo.toml:36:1
+   |
+36 | xcap = "0.3"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `xcap`
+warning: unused field `version` in `workspace.package`
+  --> Cargo.toml:18:1
+   |
+18 | version = "1.0.0"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.version`
+warning: workspace (manifest) generated 3 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running tests/mcp_protocol.rs (target/debug/build/aitools-cli/8a5ecd78f8ea7330/out/mcp_protocol-8a5ecd78f8ea7330)
+
+running 4 tests
+test spec_009_r3e_malformed_cursors_are_invalid_cursor_not_page_one ... FAILED
+test spec_009_r3e_a_foreign_fingerprint_cursor_is_reported_as_stale ... FAILED
+test spec_009_r3e_tools_list_advertises_the_cache_contract_and_fingerprint ... FAILED
+test spec_009_r3e_a_legacy_tools_list_keeps_the_2025_shape ... ok
+
+failures:
+
+---- spec_009_r3e_malformed_cursors_are_invalid_cursor_not_page_one stdout ----
+
+thread 'spec_009_r3e_malformed_cursors_are_invalid_cursor_not_page_one' (10469887) panicked at crates/aitools-cli/tests/mcp_protocol.rs:89:28:
+frame carries no numeric error code: {"id":9,"jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"aitools","version":"1.0.0"}},"tools":[{"description":"text.base64_decode","inputSchema":{"additionalProperties":false,"properties":{"input":{"type":"string"}},"required":["input"],"type":"object"},"name":"text.base64_decode"},{"description":"text.base64_encode","inputSchema":{"additionalProperties":false,"properties":{"input":{"type":"string"}},"required":["input"],"type":"object"},"name":"text.base64_encode"},{"description":"text.json_format","inputSchema":{"additionalProperties":false,"properties":{"input":{"type":"string"}},"required":["input"],"type":"object"},"name":"text.json_format"}]}}
+
+---- spec_009_r3e_a_foreign_fingerprint_cursor_is_reported_as_stale stdout ----
+
+thread 'spec_009_r3e_a_foreign_fingerprint_cursor_is_reported_as_stale' (10469885) panicked at crates/aitools-cli/tests/mcp_protocol.rs:89:28:
+frame carries no numeric error code: {"id":9,"jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"aitools","version":"1.0.0"}},"tools":[{"description":"text.base64_decode","inputSchema":{"additionalProperties":false,"properties":{"input":{"type":"string"}},"required":["input"],"type":"object"},"name":"text.base64_decode"},{"description":"text.base64_encode","inputSchema":{"additionalProperties":false,"properties":{"input":{"type":"string"}},"required":["input"],"type":"object"},"name":"text.base64_encode"},{"description":"text.json_format","inputSchema":{"additionalProperties":false,"properties":{"input":{"type":"string"}},"required":["input"],"type":"object"},"name":"text.json_format"}]}}
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- spec_009_r3e_tools_list_advertises_the_cache_contract_and_fingerprint stdout ----
+
+thread 'spec_009_r3e_tools_list_advertises_the_cache_contract_and_fingerprint' (10469888) panicked at crates/aitools-cli/tests/mcp_protocol.rs:861:5:
+assertion `left == right` failed: a full page is a complete result: {"id":1,"jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"aitools","version":"1.0.0"}},"tools":[{"description":"text.base64_decode","inputSchema":{"additionalProperties":false,"properties":{"input":{"type":"string"}},"required":["input"],"type":"object"},"name":"text.base64_decode"},{"description":"text.base64_encode","inputSchema":{"additionalProperties":false,"properties":{"input":{"type":"string"}},"required":["input"],"type":"object"},"name":"text.base64_encode"},{"description":"text.json_format","inputSchema":{"additionalProperties":false,"properties":{"input":{"type":"string"}},"required":["input"],"type":"object"},"name":"text.json_format"}]}}
+  left: Null
+ right: "complete"
+
+
+failures:
+    spec_009_r3e_a_foreign_fingerprint_cursor_is_reported_as_stale
+    spec_009_r3e_malformed_cursors_are_invalid_cursor_not_page_one
+    spec_009_r3e_tools_list_advertises_the_cache_contract_and_fingerprint
+
+test result: FAILED. 1 passed; 3 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p aitools-cli --test mcp_protocol`
+exit=101
+
+$ cargo test --offline -p aitools-cli --test mcp_client_conformance r3e
+warning: unused workspace dependency `enigo`
+  --> Cargo.toml:37:1
+   |
+37 | enigo = "0.3"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `enigo`
+warning: unused workspace dependency `xcap`
+  --> Cargo.toml:36:1
+   |
+36 | xcap = "0.3"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `xcap`
+warning: unused field `version` in `workspace.package`
+  --> Cargo.toml:18:1
+   |
+18 | version = "1.0.0"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.version`
+warning: workspace (manifest) generated 3 warnings
+   Compiling aitools-cli v1.0.0 (/Users/harris/Desktop/aitools/crates/aitools-cli)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.59s
+     Running tests/mcp_client_conformance.rs (target/debug/build/aitools-cli/d426af949cb3b389/out/mcp_client_conformance-d426af949cb3b389)
+
+running 1 test
+test spec_009_r3e_live_catalog_answers_in_one_page_and_expires_cursors ... FAILED
+
+failures:
+
+---- spec_009_r3e_live_catalog_answers_in_one_page_and_expires_cursors stdout ----
+
+thread 'spec_009_r3e_live_catalog_answers_in_one_page_and_expires_cursors' (10470048) panicked at crates/aitools-cli/tests/mcp_client_conformance.rs:594:5:
+assertion `left == right` failed: {"id":1,"jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"aitools","version":"1.0.0"}},"tools":[{"description":"Decode standard Base64 to UTF-8 text locally; input at most 64 KiB UTF-8","inputSchema":{"additionalProperties":false,"properties":{"input":{"maxLength":65536,"type":"string"}},"required":["input"],"type":"object"},"name":"text.base64_decode"},{"description":"Encode UTF-8 text as standard Base64 locally; input at most 64 KiB UTF-8","inputSchema":{"additionalProperties":false,"properties":{"input":{"maxLength":65536,"type":"string"}},"required":["input"],"type":"object"},"name":"text.base64_encode"},{"description":"Format JSON locally, preserving number spelling and duplicate keys; input at most 64 KiB UTF-8, output at most 256 KiB UTF-8","inputSchema":{"additionalProperties":false,"properties":{"input":{"maxLength":65536,"type":"string"}},"required":["input"],"type":"object"},"name":"text.json_format"}]}}
+  left: Null
+ right: "complete"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    spec_009_r3e_live_catalog_answers_in_one_page_and_expires_cursors
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.36s
+
+error: test failed, to rerun pass `-p aitools-cli --test mcp_client_conformance`
+exit=101

@@ -1,0 +1,272 @@
+# SPEC-009-R3e — mutation matrix (node 12, 2026-12-09)
+
+Runner: /tmp/r3e_mutations.py (full source at the end of this file). Strictly sequential;
+each step refuses to run unless its anchor appears exactly once in
+crates/aitools-cli/src/mcp.rs, confirms the file hash actually changed, runs the suite,
+then restores and re-hashes the file.
+
+baseline sha256 = 345595290f3d273dc3591f5ec5a5542219fa75a1fc5b3c10995bb3a4839b60b0
+final sha256    = 345595290f3d273dc3591f5ec5a5542219fa75a1fc5b3c10995bb3a4839b60b0   (matches: True)
+hash after the script finished, read again now = 345595290f3d273dc3591f5ec5a5542219fa75a1fc5b3c10995bb3a4839b60b0   (matches: True)
+
+Command per step:
+  cargo test --offline --no-fail-fast -p aitools-cli --lib \
+      --test mcp_protocol --test mcp_client_conformance
+
+## 脚本侧的三处失误（都修正后才有下面的读数）
+
+1. **漏了 `--no-fail-fast`。** 第一、二轮的 cargo 命令里没有它，cargo 在第一个失败目标就停止，
+   致死数被系统性低估：M2 报 2 实际 4、M3 报 2 实际 4、M5 报 1 实际 2、M6 报 2 实际 5、
+   M8 报 3 实际 6、M9 报 2 实际 10。仓库里 §7 早就写着这条是必需的，我第一轮仍然漏了。
+2. **失败用例名的抽取正则只匹配 `^test spec_...`，漏掉 lib 目标里的 `mcp::tests::spec_...`，**
+   于是第一轮大量步骤显示 `killed_by=[]` 与 `NO-NAME`——步骤其实是红的（exit=101），只是没被记名。
+   正则放宽为 `^test (\S+) \.\.\. FAILED` 后名称齐全。
+3. **M7 原本是等价替换。** `era != Era::Legacy` 在两变体枚举上与 `era == Era::Modern` 是同一条件，
+   所以那一轮 M7 显示 `SURVIVED`（exit=0）——这不是“测试不够”，而是注入本身没有改变行为。
+   改成真正取反 era 判定后，M7 致死 6 项，其中 3 项是节点 9/10 的既有信封用例。
+
+下面的表是三项都修正后的完整一轮。
+
+## 结果：10/10 致死
+
+| tag | 注入语义 | 致死用例数 |
+| :-- | :--- | :--- |
+| M1 | catalog sorted by nothing (declaration order leaks) | 2 |
+| M2 | fingerprint ignores descriptor_version (edits invisible) | 4 |
+| M3 | cursor fingerprint prefix never compared | 4 |
+| M4 | cursor length only floored | 1 |
+| M5 | past-the-end offset served as an empty page | 2 |
+| M6 | malformed or stale cursor silently restarts at page one | 5 |
+| M7 | era guard inverted: cache members land on the legacy result instead | 6 |
+| M8 | every page advertises a cursor | 6 |
+| M9 | page bound raised to 2 | 10 |
+| M10 | cursor offset encoded big-endian | 2 |
+
+## 逐条注入点与致死用例名
+
+M1 · catalog sorted by nothing (declaration order leaks)  → KILLED
+  anchor (count==1) : 'entries.sort_by(|left, right| left.tool_id.cmp(&right.tool_id));'
+  replaced by       : '// mutated: entries.sort_by(|left, right| left.tool_id.cmp(&right.tool_id));'
+  killed (2):
+    - mcp::tests::spec_009_r3e_an_offset_beyond_the_last_entry_is_refused
+    - mcp::tests::spec_009_r3e_orders_the_catalog_by_tool_id_and_pins_descriptor_versions
+
+M2 · fingerprint ignores descriptor_version (edits invisible)  → KILLED
+  anchor (count==1) : '.map(|entry| format!("{}:{}", entry.tool_id, entry.descriptor_version))'
+  replaced by       : '.map(|entry| entry.tool_id.clone())'
+  killed (4):
+    - mcp::tests::spec_009_r3e_a_changed_catalog_invalidates_its_own_cursor
+    - mcp::tests::spec_009_r3e_orders_the_catalog_by_tool_id_and_pins_descriptor_versions
+    - spec_009_r3e_live_catalog_answers_in_one_page_and_expires_cursors
+    - spec_009_r3e_tools_list_advertises_the_cache_contract_and_fingerprint
+
+M3 · cursor fingerprint prefix never compared  → KILLED
+  anchor (count==1) : 'if bytes[4..] != fingerprint_prefix {'
+  replaced by       : 'if false {'
+  killed (4):
+    - mcp::tests::spec_009_r3e_a_changed_catalog_invalidates_its_own_cursor
+    - mcp::tests::spec_009_r3e_an_offset_beyond_the_last_entry_is_refused
+    - spec_009_r3e_live_catalog_answers_in_one_page_and_expires_cursors
+    - spec_009_r3e_a_foreign_fingerprint_cursor_is_reported_as_stale
+
+M4 · cursor length only floored  → KILLED
+  anchor (count==1) : 'if bytes.len() != CURSOR_BYTES {'
+  replaced by       : 'if bytes.len() < CURSOR_BYTES {'
+  killed (1):
+    - spec_009_r3e_malformed_cursors_are_invalid_cursor_not_page_one
+
+M5 · past-the-end offset served as an empty page  → KILLED
+  anchor (count==1) : 'if catalog.is_empty() || offset >= catalog.entries.len() {'
+  replaced by       : 'if catalog.is_empty() || offset > catalog.entries.len() {'
+  killed (2):
+    - mcp::tests::spec_009_r3e_an_offset_beyond_the_last_entry_is_refused
+    - spec_009_r3e_live_catalog_answers_in_one_page_and_expires_cursors
+
+M6 · malformed or stale cursor silently restarts at page one  → KILLED
+  anchor (count==1) : '            let requested = decode_cursor(text, catalog.fingerprint_prefix)?;'
+  replaced by       : '            let requested = decode_cursor(text, catalog.fingerprint_prefix).unwrap_or(0);'
+  killed (5):
+    - mcp::tests::spec_009_r3e_a_changed_catalog_invalidates_its_own_cursor
+    - mcp::tests::spec_009_r3e_an_offset_beyond_the_last_entry_is_refused
+    - spec_009_r3e_live_catalog_answers_in_one_page_and_expires_cursors
+    - spec_009_r3e_a_foreign_fingerprint_cursor_is_reported_as_stale
+    - spec_009_r3e_malformed_cursors_are_invalid_cursor_not_page_one
+
+M7 · era guard inverted: cache members land on the legacy result instead  → KILLED
+  anchor (count==1) : '            if era == Era::Modern {\n                // A 2026-07-28 result is a paginated, cacheable one; the legacy shape above is not.'
+  replaced by       : '            if era != Era::Modern {\n                // mutated: the era guard is inverted'
+  killed (6):
+    - spec_009_r3e_live_catalog_answers_in_one_page_and_expires_cursors
+    - spec_009_r3c_two_clients_do_not_share_state
+    - spec_009_r3c_legacy_client_handshake_session
+    - spec_009_r3b_initialize_is_rejected_in_the_modern_era
+    - spec_009_r3e_tools_list_advertises_the_cache_contract_and_fingerprint
+    - spec_009_r3e_a_legacy_tools_list_keeps_the_2025_shape
+
+M8 · every page advertises a cursor  → KILLED
+  anchor (count==1) : 'let next_cursor = (end < catalog.entries.len())'
+  replaced by       : 'let next_cursor = true'
+  killed (6):
+    - mcp::tests::spec_009_r3e_an_offset_beyond_the_last_entry_is_refused
+    - mcp::tests::spec_009_r3e_a_server_issued_cursor_replays_to_the_next_page
+    - mcp::tests::spec_009_r3e_pages_a_large_catalog_without_loss_or_repetition
+    - spec_009_r3e_live_catalog_answers_in_one_page_and_expires_cursors
+    - spec_009_r3e_a_legacy_tools_list_keeps_the_2025_shape
+    - spec_009_r3e_tools_list_advertises_the_cache_contract_and_fingerprint
+
+M9 · page bound raised to 2  → KILLED
+  anchor (count==1) : 'pub const MAX_TOOLS_PER_PAGE: usize = 64;'
+  replaced by       : 'pub const MAX_TOOLS_PER_PAGE: usize = 2;'
+  killed (10):
+    - mcp::tests::spec_009_r3e_a_server_issued_cursor_replays_to_the_next_page
+    - mcp::tests::spec_009_r3e_pages_a_large_catalog_without_loss_or_repetition
+    - spec_009_r3e_live_catalog_answers_in_one_page_and_expires_cursors
+    - spec_009_r3c_modern_client_lockstep_session
+    - spec_009_r3c_legacy_client_handshake_session
+    - spec_009_r3b_malformed_json_gets_a_parse_error_and_the_session_continues
+    - spec_009_r3b_modern_request_requires_per_meta_fields
+    - spec_009_r3e_a_legacy_tools_list_keeps_the_2025_shape
+    - spec_009_r3e_tools_list_advertises_the_cache_contract_and_fingerprint
+    - spec_009_r3b_real_subprocess_survives_oversized_and_malformed_input
+
+M10 · cursor offset encoded big-endian  → KILLED
+  anchor (count==1) : 'bytes.extend_from_slice(&offset.to_le_bytes());'
+  replaced by       : 'bytes.extend_from_slice(&offset.to_be_bytes());'
+  killed (2):
+    - mcp::tests::spec_009_r3e_a_server_issued_cursor_replays_to_the_next_page
+    - mcp::tests::spec_009_r3e_pages_a_large_catalog_without_loss_or_repetition
+
+## 一处必须写进结论的可达性观察
+
+M1（去掉 `entries.sort_by(...)`）只杀 in-module 用例，杀不到任何线上用例。原因是当前目录
+三项同源（`builtin-os`）且 `TEXT_TOOLS` 的声明顺序恰好等于 `tool_id` 的字典序，所以排序被去掉后
+指纹、顺序、输出全都不变。跨来源同名工具（`builtin-os\0text.base64_decode` 与
+`native-v2\0text.base64_decode`）只有 in-module 夹具能构造。
+
+这与 B15（多页遍历标 `source-only`）是同一个边界：`is_executable` 只放行 `TEXT_TOOLS`，
+外部客户端看到的就是一个三项目录。排序合同的证据因此只能放在源码层，写成“外部客户端已验证”
+就是伪造。
+
+## 单条手工复现示例（M5）
+
+```bash
+perl -0pi -e 's/offset >= catalog\.entries\.len\(\)/offset > catalog.entries.len()/' \
+  crates/aitools-cli/src/mcp.rs
+cargo test --offline --no-fail-fast -p aitools-cli --lib --test mcp_protocol --test mcp_client_conformance
+# 期望 spec_009_r3e_an_offset_beyond_the_last_entry_is_refused 与
+#       spec_009_r3e_live_catalog_answers_in_one_page_and_expires_cursors 变红
+git checkout -- crates/aitools-cli/src/mcp.rs   # 注意：会同时抹掉本节点实现，先确认已提交
+```
+
+## runner source
+
+#!/usr/bin/env python3
+"""SPEC-009-R3e mutation matrix (node 12).
+
+Strictly sequential: one anchor replacement at a time, pre-flight abort unless the anchor
+appears exactly once, run the R3e-relevant targets, restore, and require a byte-identical
+restore (sha256 against the recorded baseline)."""
+
+import hashlib
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path("/Users/harris/Desktop/aitools")
+TARGET = REPO / "crates/aitools-cli/src/mcp.rs"
+RUN = ["cargo", "test", "--offline", "--no-fail-fast", "-p", "aitools-cli", "--lib",
+       "--test", "mcp_protocol", "--test", "mcp_client_conformance"]
+
+MUTATIONS = [
+    ("M1", "catalog sorted by nothing (declaration order leaks)",
+     "entries.sort_by(|left, right| left.tool_id.cmp(&right.tool_id));",
+     "// mutated: entries.sort_by(|left, right| left.tool_id.cmp(&right.tool_id));"),
+    ("M2", "fingerprint ignores descriptor_version (edits invisible)",
+     '.map(|entry| format!("{}:{}", entry.tool_id, entry.descriptor_version))',
+     '.map(|entry| entry.tool_id.clone())'),
+    ("M3", "cursor fingerprint prefix never compared",
+     "if bytes[4..] != fingerprint_prefix {",
+     "if false {"),
+    ("M4", "cursor length only floored",
+     "if bytes.len() != CURSOR_BYTES {",
+     "if bytes.len() < CURSOR_BYTES {"),
+    ("M5", "past-the-end offset served as an empty page",
+     "if catalog.is_empty() || offset >= catalog.entries.len() {",
+     "if catalog.is_empty() || offset > catalog.entries.len() {"),
+    ("M6", "malformed or stale cursor silently restarts at page one",
+     "            let requested = decode_cursor(text, catalog.fingerprint_prefix)?;",
+     "            let requested = decode_cursor(text, catalog.fingerprint_prefix).unwrap_or(0);"),
+    ("M7", "era guard inverted: cache members land on the legacy result instead",
+     "            if era == Era::Modern {\n                // A 2026-07-28 result is a paginated, cacheable one; the legacy shape above is not.",
+     "            if era != Era::Modern {\n                // mutated: the era guard is inverted"),
+    ("M8", "every page advertises a cursor",
+     "let next_cursor = (end < catalog.entries.len())",
+     "let next_cursor = true"),
+    ("M9", "page bound raised to 2",
+     "pub const MAX_TOOLS_PER_PAGE: usize = 64;",
+     "pub const MAX_TOOLS_PER_PAGE: usize = 2;"),
+    ("M10", "cursor offset encoded big-endian",
+     "bytes.extend_from_slice(&offset.to_le_bytes());",
+     "bytes.extend_from_slice(&offset.to_be_bytes());"),
+]
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def run_tests() -> tuple[int, str]:
+    proc = subprocess.run(RUN, cwd=REPO, capture_output=True, text=True, timeout=900)
+    return proc.returncode, proc.stdout + proc.stderr
+
+
+def failing_tests(output: str) -> list[str]:
+    names = re.findall(r"^test (\S+) \.\.\. FAILED", output, re.M)
+    panics = re.findall(r"panicked at (crates/[^\s]+):\n", output)
+    build = re.findall(r"^error(\[E\d+\])?:", output, re.M)
+    if not names and not panics and build:
+        return ["<build failure>"]
+    return names
+
+
+def main() -> int:
+    baseline = sha256(TARGET)
+    print(f"baseline sha256 {TARGET.name} = {baseline}\n")
+    rows = []
+    for tag, label, old, new in MUTATIONS:
+        source = TARGET.read_text()
+        hits = source.count(old)
+        if hits != 1:
+            print(f"{tag}: ABORT anchor appears {hits} times -> {label}")
+            return 2
+        TARGET.write_text(source.replace(old, new))
+        if sha256(TARGET) == baseline:
+            print(f"{tag}: ABORT mutation did not land")
+            return 2
+        code, output = run_tests()
+        killed = failing_tests(output)
+        restored = False
+        for _ in range(3):
+            TARGET.write_text(source)
+            if sha256(TARGET) == baseline:
+                restored = True
+                break
+        status = "KILLED" if (code != 0 and killed) else ("SURVIVED" if code == 0 else "NO-NAME")
+        rows.append((tag, label, status, killed))
+        print(f"{tag} {label}\n    exit={code} killed_by={killed} restored={restored}")
+        if not restored:
+            print("FATAL: restore mismatch")
+            return 3
+    print("\n== summary ==")
+    for tag, label, status, killed in rows:
+        print(f"{tag}\t{status}\t{len(killed)} failing\t{label}")
+    survivors = [row[0] for row in rows if row[2] != "KILLED"]
+    print(f"final sha256 {sha256(TARGET)} (matches baseline: {sha256(TARGET) == baseline})")
+    print(f"survivors: {survivors or 'none'}")
+    return 1 if survivors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+
