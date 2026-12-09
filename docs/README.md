@@ -1,0 +1,10 @@
+# 文档索引
+
+- [节点进度与验证证据](progress/README.md)：每节点的范围、前后数据、阻塞与下一步。
+- [前几轮阶段性总结（2026-12-08 补录）](progress/2026-12-08-00-stage-summary.md)：分清历史验证与本轮验证，不以聊天作为唯一记录。
+- [Agent 原生执行底座 Review 与路线](design/agent-native-execution-roadmap.md)：已知阻塞、分阶段目标与任务依赖。
+- [SDD 工作流](../CONTRIBUTING.md)：规格先行、测试追溯和验证门禁。
+- [规格目录](specs/)：[架构约束](specs/SPEC-000-architecture-invariants.md)、[CLI/MCP](specs/SPEC-009-cli-mcp-skills-and-dsh.md)、[Agent 编排](specs/SPEC-011-agent-orchestration-and-memory.md)、[离线导入](specs/SPEC-012-three-tier-ecosystem-sdk-and-migration.md)、[插件运行时](specs/SPEC-015-ztools-zero-mod-runtime.md)、[桌面宿主](specs/SPEC-016-desktop-wiring-and-security.md)、[UI](specs/SPEC-017-production-ui-and-builtin-plugins.md)。
+- [ZTools 平替验收](verification/ztools-replacement.md)、[使用链路](verification/ztools-usage-check.md)、[兼容矩阵](verification/ztools-compat-matrix.md)：原生、fixture、mock 和用户验收分层记录。
+
+“已实现”“自动化已验证”“原生已验证”“用户接受”不互相替代。历史失败记录保留，后续修复用新节点链接说明，不改写旧数据。

@@ -155,6 +155,10 @@ Place `<app_data_dir>/mcp_servers.json` using standard `mcpServers` entries; `ai
 
 ---
 
+## Documentation / 文档
+
+[文档索引](docs/README.md) · [节点进度与验证记录](docs/progress/README.md) · [Agent 执行底座路线](docs/design/agent-native-execution-roadmap.md)
+
 ## Verification & Development Commands
 
 ```bash
