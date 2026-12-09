@@ -1,0 +1,5 @@
+$ svelte-check --tsconfig ./tsconfig.json
+Loading svelte-check in workspace: /Users/harris/Desktop/aitools/packages/renderer-svelte
+Getting Svelte diagnostics...
+
+svelte-check found 0 errors and 0 warnings

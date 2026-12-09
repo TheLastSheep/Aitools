@@ -1,0 +1,18 @@
+$ cargo test -p aitools-ai --offline --lib -- planner::identity_tests  # with SPEC-011-R5c identities deliberately broken (run_id empty, approval_id = node id)
+test planner::identity_tests::spec_011_r5c_two_runs_same_node_are_isolated ... FAILED
+test planner::identity_tests::spec_011_r5c_suspension_needs_all_four_identities ... FAILED
+test planner::identity_tests::spec_011_r5c_cancelling_a_run_future_releases_only_its_card ... FAILED
+test planner::identity_tests::spec_011_r5c_agent_events_and_result_share_one_run_identity ... FAILED
+thread 'planner::identity_tests::spec_011_r5c_two_runs_same_node_are_isolated' (9702352) panicked at crates/aitools-ai/src/planner_identity_tests.rs:123:5:
+assertion `left == right` failed
+  left: ""
+ right: "411c9589-8a83-4846-82eb-7e351dea6c36"
+thread 'planner::identity_tests::spec_011_r5c_suspension_needs_all_four_identities' (9702351) panicked at crates/aitools-ai/src/planner_identity_tests.rs:240:5:
+assertion failed: answer(&broker, &card, HitlResolution::ApproveOnce)
+thread 'planner::identity_tests::spec_011_r5c_cancelling_a_run_future_releases_only_its_card' (9702350) panicked at crates/aitools-ai/src/planner_identity_tests.rs:297:5:
+assertion failed: answer(&broker, &card_b, HitlResolution::ApproveOnce)
+thread 'planner::identity_tests::spec_011_r5c_agent_events_and_result_share_one_run_identity' (9702349) panicked at crates/aitools-ai/src/planner_identity_tests.rs:354:17:
+assertion `left == right` failed: SPEC-011-R5c: the card must name the run that raised it
+  left: ""
+ right: "a3f61d47-2639-4d49-abee-0c0282de64a1"
+test result: FAILED. 0 passed; 4 failed; 0 ignored; 0 measured; 48 filtered out; finished in 0.01s

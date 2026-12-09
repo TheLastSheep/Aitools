@@ -15,5 +15,6 @@
 - [3：审批回包前端隔离](progress/2026-12-08-03-hitl-reply-isolation.md)
 - [4：最终综合验证与交付边界](progress/2026-12-08-04-final-validation.md)
 - [5：DAG 首错收敛与真实桌面执行](progress/2026-12-08-05-dag-terminal.md)
+- [6：跨运行审批身份与宿主执行器所有权](progress/2026-12-08-06-run-identity.md)
 
 “已实现”“自动化已验证”“原生已验证”“用户接受”不互相替代。历史失败记录保留，后续修复用新节点链接说明，不改写旧数据。

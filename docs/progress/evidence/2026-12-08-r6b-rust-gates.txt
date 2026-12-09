@@ -1,0 +1,55 @@
+Node 6 Rust gate chain, run on the formatted tree (2026-12-09 UTC, branch codex/compat-gaps)
+
+$ cargo fmt --all --check                                              -> exit 0
+$ cargo clippy --offline --workspace --all-targets -- -D warnings      -> exit 0
+$ RUSTDOCFLAGS='-D warnings' cargo doc --offline --workspace --no-deps -> exit 0
+$ cargo test --offline --workspace --no-fail-fast                      -> exit 0
+
+Totals from the 56 "test result:" summaries: 507 passed / 0 failed / 0 ignored.
+Node 4 baseline was 465 passed / 0 failed / 0 ignored over the same 56 summaries (+42).
+
+Targets touched by this node:
+     Running unittests src/lib.rs  ==> test result: ok. 52 passed; 0 failed; 0 ignored finished in 0.13s
+     Running tests/launcher_image_label.rs  ==> test result: ok. 1 passed; 0 failed; 0 ignored finished in 0.01s
+     Running tests/launcher_view.rs  ==> test result: ok. 2 passed; 0 failed; 0 ignored finished in 0.00s
+     Running tests/relay_context.rs  ==> test result: ok. 2 passed; 0 failed; 0 ignored finished in 0.01s
+     Running unittests src/lib.rs  ==> test result: ok. 14 passed; 0 failed; 0 ignored finished in 1.07s
+   Doc-tests aitools_ai ==> test result: ok. 1 passed; 0 failed; 0 ignored finished in 0.42s
+   Doc-tests aitools_desktop_lib ==> test result: ok. 0 passed; 0 failed; 0 ignored finished in 0.00s
+
+Executed new regression names (33 of them, all `ok` in the same run):
+  approval::tests::spec_007_r7a_closed_receiver_is_removed_and_cannot_approve_replacement
+  approval::tests::spec_007_r7a_concurrent_resolvers_deliver_exactly_once
+  approval::tests::spec_007_r7a_deadline_rejects_at_boundary_without_receiver_drop
+  approval::tests::spec_007_r7a_duplicate_resolution_is_false
+  approval::tests::spec_007_r7a_has_pending_prunes_expired_and_closed_channels
+  approval::tests::spec_007_r7a_mixed_identity_does_not_consume_either_approval
+  approval::tests::spec_007_r7a_outer_future_drop_cleans_run_and_registration
+  approval::tests::spec_007_r7a_registration_drop_removes_only_its_approval
+  approval::tests::spec_007_r7a_rejected_session_does_not_extend_deadline
+  approval::tests::spec_007_r7a_resolved_old_lease_drop_preserves_new_registration
+  approval::tests::spec_007_r7a_run_drop_closes_all_its_receivers_only
+  approval::tests::spec_007_r7a_same_node_registration_preserves_first_receiver
+  approval::tests::spec_007_r7a_stale_resolution_cannot_approve_replacement
+  approval::tests::spec_007_r7a_tier2_session_rejection_preserves_once_approval
+  approval::tests::spec_007_r7a_two_runs_same_node_are_independent
+  approval::tests::spec_007_r7a_zero_and_overflow_timeouts_fail_closed
+  planner::identity_tests::spec_011_r5c_agent_events_and_result_share_one_run_identity
+  planner::identity_tests::spec_011_r5c_cancelling_a_run_future_releases_only_its_card
+  planner::identity_tests::spec_011_r5c_suspension_needs_all_four_identities
+  planner::identity_tests::spec_011_r5c_two_runs_same_node_are_isolated
+  tests::spec_016_r6a_host_dispatcher_finds_temp_file_through_dag
+  tests::spec_016_r6a_host_dispatcher_missing_directory_is_an_error
+  tests::spec_016_r6a_host_dispatcher_rejects_shell_without_creating_marker
+  tests::spec_016_r6a_host_dispatcher_unwired_tools_fail_without_completion
+  tests::spec_016_r6a_host_registry_advertises_exact_supported_tools
+  tests::spec_016_r6a_resolving_one_card_keeps_the_sibling_card_protecting_focus
+  tests::spec_016_r6b_a_card_only_answers_the_run_and_owner_that_raised_it
+  tests::spec_016_r6b_dispatcher_releases_every_holder_once_the_dag_settles
+  tests::spec_016_r6b_each_run_carries_its_own_policy_history
+  tests::spec_016_r6b_focus_suppression_follows_the_broker_pending_set
+  tests::spec_016_r6b_prompt_frames_are_enveloped_with_the_run_id
+  tests::spec_016_r6b_second_run_is_refused_without_queueing_or_registering_a_card
+  tests::spec_016_r6b_slot_stays_busy_while_a_blocking_holder_lives
+
+Cargo manifest warnings remain unchanged (unused dependency aitools-telemetry in crates/aitools-core/Cargo.toml, unused workspace package fields, unused xcap dependency); they are cargo-level, not clippy lints, and are not silenced.

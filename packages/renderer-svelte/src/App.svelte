@@ -1549,7 +1549,7 @@
           <button
             type="button"
             class="run-btn"
-            disabled={store.agentStatus === "streaming" || store.agentStatus === "waiting_hitl"}
+            disabled={store.agentInFlight}
             onclick={() => void store.submitAgentTurn()}
           >
             {store.agentStatus === "streaming" ? "Running..." : "Run"}
@@ -2488,16 +2488,18 @@
           <div class="agent-pane">
             <div class="agent-toolbar">
               <div class="agent-toolbar-left">
-                <span class="agent-status-pill" class:error={store.agentStatus === "error"}>
+                <span class="agent-status-pill" class:error={store.agentStatus === "error"} class:warning={store.agentStatus === "uncertain"}>
                   {store.agentStatus === "streaming"
                     ? "Streaming"
                     : store.agentStatus === "waiting_hitl"
                       ? "Approval Needed"
-                      : store.agentStatus === "done"
-                        ? "Completed"
-                        : store.agentStatus === "error"
-                          ? "Error"
-                          : "Ready"}
+                      : store.agentStatus === "uncertain"
+                        ? "Unconfirmed"
+                        : store.agentStatus === "done"
+                          ? "Completed"
+                          : store.agentStatus === "error"
+                            ? "Error"
+                            : "Ready"}
                 </span>
                 <span class="meta mono tabular">{store.traceId}</span>
               </div>
@@ -2551,7 +2553,8 @@
                 {/if}
                 {#if hitlExpired}
                   <p class="hitl-note" role="status">
-                    The confirmation deadline passed. The action was not sent to the host.
+                    The confirmation deadline passed, so this card no longer accepts a decision.
+                    A decision that was already sent may still have reached the host.
                   </p>
                 {:else if store.hitlIsResolving}
                   <p class="hitl-note" role="status">Sending your decision…</p>
@@ -2612,19 +2615,32 @@
                   <button
                     type="button"
                     class="agent-retry-btn"
+                    disabled={store.agentInFlight}
                     onclick={() => void store.submitAgentTurn()}
                   >
                     Run again
                   </button>
                 </div>
               {/if}
+            {:else if store.hitlUncertainty}
+              <div class="inline-alert warning" role="status">{store.hitlUncertainty}</div>
+              <div class="agent-error-actions">
+                <button
+                  type="button"
+                  class="agent-retry-btn"
+                  disabled={store.agentInFlight}
+                  onclick={() => void store.submitAgentTurn()}
+                >
+                  Run again
+                </button>
+              </div>
             {/if}
 
             {#if store.agentResponse}
               <div class="agent-response" aria-live="polite">{store.agentResponse}</div>
             {:else if store.agentStatus === "streaming"}
               <div class="hint">Thinking and planning tools...</div>
-            {:else if !store.pendingHitl && !store.agentError}
+            {:else if !store.pendingHitl && !store.agentError && !store.hitlUncertainty}
               <div class="hint">
                 Press <kbd>Enter</kbd> or click <strong>Run</strong> to invoke the AI Agent with attached context.
               </div>
@@ -3651,6 +3667,11 @@
     color: var(--danger);
   }
 
+  .agent-status-pill.warning {
+    background: var(--warning-subtle);
+    color: var(--warning);
+  }
+
   .profile-select-wrap {
     display: inline-flex;
     align-items: center;
@@ -3770,6 +3791,12 @@
     background: var(--danger-subtle);
     color: var(--danger);
     border: 1px solid var(--danger);
+  }
+
+  .inline-alert.warning {
+    background: var(--warning-subtle);
+    color: var(--warning);
+    border: 1px solid var(--warning);
   }
 
   .hint {

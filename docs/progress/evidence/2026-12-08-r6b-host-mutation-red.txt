@@ -1,0 +1,38 @@
+# SPEC-016-R6b host mutation evidence (2026-12-08)
+
+Purpose: show the six new host tests can go red, so they assert real behaviour.
+Each mutation was applied to crates/tauri-plugin-aitools/src/lib.rs, the suite run,
+then the file restored from a pre-mutation copy (verified: 0 mutation markers left).
+
+## Mutation 1a - is_focus_hide_suppressed() ignores the broker pending set (old flag design)
+## Mutation 1b - begin_agent_run() never refuses a second run (hold() instead of try_acquire())
+                 and shares one PolicyGuard across runs via a static OnceLock
+Command: cargo test --offline -p tauri-plugin-aitools --lib spec_016_r6
+
+failures:
+---- tests::spec_016_r6a_resolving_one_card_keeps_the_sibling_card_protecting_focus stdout ----
+thread 'tests::spec_016_r6a_resolving_one_card_keeps_the_sibling_card_protecting_focus' (9713064) panicked at crates/tauri-plugin-aitools/src/lib.rs:1435:9:
+settling one approval must not release the pending sibling
+---- tests::spec_016_r6b_each_run_carries_its_own_policy_history stdout ----
+thread 'tests::spec_016_r6b_each_run_carries_its_own_policy_history' (9713080) panicked at crates/tauri-plugin-aitools/src/lib.rs:1582:9:
+each run must build its own policy guard
+---- tests::spec_016_r6b_focus_suppression_follows_the_broker_pending_set stdout ----
+thread 'tests::spec_016_r6b_focus_suppression_follows_the_broker_pending_set' (9713090) panicked at crates/tauri-plugin-aitools/src/lib.rs:1488:9:
+a live approval must suppress focus-loss auto-hide
+---- tests::spec_016_r6b_second_run_is_refused_without_queueing_or_registering_a_card stdout ----
+thread 'tests::spec_016_r6b_second_run_is_refused_without_queueing_or_registering_a_card' (9713095) panicked at crates/tauri-plugin-aitools/src/lib.rs:1453:9:
+a second live run must be refused instead of queued
+failures:
+test result: FAILED. 9 passed; 4 failed; 0 ignored; 0 measured; 134 filtered out; finished in 0.09s
+
+## Mutation 2 - AgentRunSlots::hold() stops counting the extra holder
+Command: cargo test --offline -p tauri-plugin-aitools --lib spec_016_r6b_slot
+thread 'tests::spec_016_r6b_slot_stays_busy_while_a_blocking_holder_lives' (9713871) panicked at crates/tauri-plugin-aitools/src/lib.rs:1617:9:
+thread 'tests::spec_016_r6b_slot_stays_busy_while_a_blocking_holder_lives' (9713871) panicked at crates/tauri-plugin-aitools/src/lib.rs:437:9:
+an agent run lease was dropped more times than it was held
+thread 'tests::spec_016_r6b_slot_stays_busy_while_a_blocking_holder_lives' (9713871) panicked at /rustc/0ef1bc386059596dada8fb65b50425aab2ea637a/library/core/src/panicking.rs:233:5:
+error: test failed, to rerun pass `-p tauri-plugin-aitools --lib`
+  process didn't exit successfully: `/Users/harris/Desktop/aitools/target/debug/build/tauri-plugin-aitools/6d66467435b55271/out/tauri_plugin_aitools-6d66467435b55271 spec_016_r6b_slot` (signal: 6, SIGABRT: process abort signal)
+
+## After restore
+test result: ok. 147 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.17s

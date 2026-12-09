@@ -1,0 +1,26 @@
+warning: unused workspace dependency `enigo`
+  --> Cargo.toml:37:1
+   |
+37 | enigo = "0.3"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `enigo`
+warning: unused workspace dependency `xcap`
+  --> Cargo.toml:36:1
+   |
+36 | xcap = "0.3"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `xcap`
+warning: unused field `version` in `workspace.package`
+  --> Cargo.toml:18:1
+   |
+18 | version = "1.0.0"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.version`
+warning: workspace (manifest) generated 3 warnings
+    Checking aitools-ai v1.0.0 (/Users/harris/Desktop/aitools/crates/aitools-ai)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.91s

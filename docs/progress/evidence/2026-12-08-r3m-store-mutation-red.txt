@@ -1,0 +1,48 @@
+SPEC-017-R3m frontend mutation evidence (renderer-svelte store)
+
+Mutation applied to src/stores/launcher.svelte.ts before the R3m contract existed:
+markHitlUncertain() was reverted to the pre-R3m latch, i.e. it stopped recording
+unsettledHitl and instead ran `agentStatus = "error"; agentError ??= reason;`.
+This models the older behaviour where local expiry or a rejected approval reply is
+reported as an authoritative host failure.
+
+$ node --test tests/launcher-agent-crossrun.test.ts
+
+✖ spec_017_r3m_expiry_does_not_release_invoke_lock_or_cancel_on_search (1.516291ms)
+✖ spec_017_r3m_resolve_delivery_failure_stays_unsettled_until_the_host_answers (2.895833ms)
+✖ spec_017_r3m_host_failure_after_local_expiry_is_not_revived (1.39925ms)
+✖ spec_017_r3m_second_card_after_expiry_needs_its_own_decision (1.197875ms)
+ℹ pass 17
+ℹ fail 4
+✖ failing tests:
+✖ spec_017_r3m_expiry_does_not_release_invoke_lock_or_cancel_on_search (1.516291ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+✖ spec_017_r3m_resolve_delivery_failure_stays_unsettled_until_the_host_answers (2.895833ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+✖ spec_017_r3m_host_failure_after_local_expiry_is_not_revived (1.39925ms)
+
+Each failure is the store claiming a host outcome it never observed: agentStatus
+became "error" with an agentError string instead of "uncertain" with hitlUncertainty.
+
+Restored the store from the pre-mutation copy (diff against /tmp/store.bak was empty,
+grep for the reverted latch returned 0 hits), then re-ran both HITL suites:
+
+$ node --test tests/launcher-agent-hitl.test.ts tests/launcher-agent-crossrun.test.ts
+ℹ tests 30
+ℹ pass 30
+ℹ fail 0
+
+Second mutation, on the mounted-browser fixture, in src/App.svelte: the uncertain
+notice branch was switched from `{:else if store.hitlUncertainty}` to
+`{:else if false}` so the warning banner can never render while the store state stays intact.
+
+$ node packages/renderer-svelte/tests/launcher-agent-hitl-browser.mjs
+exit=1
+Error: timed out waiting for unconfirmed notice
+
+The failure lands on the visible-state assertion, which proves the browser audit is
+load-bearing for SPEC-017-R3m rather than only exercising the store API. App.svelte was
+restored from /tmp/app.svelte.bak (diff reported no difference) and the audit passes again:
+
+$ node packages/renderer-svelte/tests/launcher-agent-hitl-browser.mjs
+launcher agent HITL identity browser audit passed: 4 runs, 3 explicit decisions; ...

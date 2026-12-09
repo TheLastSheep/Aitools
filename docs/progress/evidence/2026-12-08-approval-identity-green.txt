@@ -1,0 +1,48 @@
+warning: unused workspace dependency `enigo`
+  --> Cargo.toml:37:1
+   |
+37 | enigo = "0.3"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `enigo`
+warning: unused workspace dependency `xcap`
+  --> Cargo.toml:36:1
+   |
+36 | xcap = "0.3"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `xcap`
+warning: unused field `version` in `workspace.package`
+  --> Cargo.toml:18:1
+   |
+18 | version = "1.0.0"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.version`
+warning: workspace (manifest) generated 3 warnings
+   Compiling aitools-ai v1.0.0 (/Users/harris/Desktop/aitools/crates/aitools-ai)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.78s
+     Running unittests src/lib.rs (target/debug/build/aitools-ai/b6ad0840815b7b4b/out/aitools_ai-b6ad0840815b7b4b)
+
+running 16 tests
+test approval::tests::spec_007_r7a_closed_receiver_is_removed_and_cannot_approve_replacement ... ok
+test approval::tests::spec_007_r7a_registration_drop_removes_only_its_approval ... ok
+test approval::tests::spec_007_r7a_outer_future_drop_cleans_run_and_registration ... ok
+test approval::tests::spec_007_r7a_mixed_identity_does_not_consume_either_approval ... ok
+test approval::tests::spec_007_r7a_duplicate_resolution_is_false ... ok
+test approval::tests::spec_007_r7a_has_pending_prunes_expired_and_closed_channels ... ok
+test approval::tests::spec_007_r7a_deadline_rejects_at_boundary_without_receiver_drop ... ok
+test approval::tests::spec_007_r7a_run_drop_closes_all_its_receivers_only ... ok
+test approval::tests::spec_007_r7a_resolved_old_lease_drop_preserves_new_registration ... ok
+test approval::tests::spec_007_r7a_rejected_session_does_not_extend_deadline ... ok
+test approval::tests::spec_007_r7a_same_node_registration_preserves_first_receiver ... ok
+test approval::tests::spec_007_r7a_tier2_session_rejection_preserves_once_approval ... ok
+test approval::tests::spec_007_r7a_stale_resolution_cannot_approve_replacement ... ok
+test approval::tests::spec_007_r7a_two_runs_same_node_are_independent ... ok
+test approval::tests::spec_007_r7a_concurrent_resolvers_deliver_exactly_once ... ok
+test approval::tests::spec_007_r7a_zero_and_overflow_timeouts_fail_closed ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 32 filtered out; finished in 0.00s
+

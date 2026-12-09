@@ -1,0 +1,33 @@
+Node 6 renderer validation (2026-12-09 UTC, packages/renderer-svelte)
+
+$ node --test tests/*.test.ts        -> exit 0
+  ℹ tests 77
+  ℹ pass 77
+  ℹ fail 0
+  ℹ cancelled 0
+  ℹ skipped 0
+
+Per file (15 files): ipc-core 3, launcher-agent-crossrun 21, launcher-agent-hitl 9,
+launcher-image 3, launcher-main-push-store 8, launcher-main-push 5, launcher-paste-store 1,
+launcher-paste 11, launcher-search-timing 3, launcher-search-view 2, launcher-search 2,
+launcher-settings 2, launcher-text-paste-store 1, launcher-theme-contrast 1, plugin-manager 5.
+Node 4 baseline was 56; the cross-run/R3m suite adds 21.
+
+$ pnpm check   (svelte-check --tsconfig ./tsconfig.json)  -> exit 0
+  
+  svelte-check found 0 errors and 0 warnings
+
+$ pnpm build                                              -> exit 0
+  dist/assets/index-Cqt9UVgd.css    45.29 kB │ gzip:  7.70 kB
+  dist/assets/index-BzJV96XC.js    176.99 kB │ gzip: 58.15 kB
+  ✓ built in 1.40s
+
+$ pnpm --filter @aitools/sdk typecheck (in packages/aitools-sdk) -> exit 0, no diagnostics
+
+Mounted-browser audit (real Svelte App in isolated headless Chrome, mocked Tauri IPC):
+  launcher agent HITL identity browser audit passed: 4 runs, 3 explicit decisions; DOM 120 -> 119 and 120 -> 1 -> Expired; search round trips, stale-channel suppression, settlement-locked retry, unconfirmed notice settled by host success
+  isolated Chrome profile cleanup verified
+
+The first Chrome launch of this audit timed out waiting for DevToolsActivePort and is kept
+in 2026-12-08-r3m-browser-initial-failure.txt; the unchanged rerun passed. Same startup flake
+as node 4; no wait budget or assertion was relaxed.

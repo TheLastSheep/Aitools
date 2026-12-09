@@ -1,7 +1,9 @@
+use super::test_support::{answer, begin_run, card_of, Card, TEST_OWNER};
 use super::*;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Condvar;
 use std::task::Poll;
+use tokio::sync::oneshot;
 use tokio::time::{timeout, Instant};
 
 const TEST_LIMIT: Duration = Duration::from_secs(1);
@@ -117,17 +119,17 @@ impl Drop for DropSignal {
 #[tokio::test]
 async fn spec_011_r5a_same_batch_success_survives_independent_denial() {
     let plan = plan(vec![node("safe", &[]), gate("gate"), node("later", &[])]);
-    let broker = Arc::new(HitlBroker::new());
+    let (broker, run) = begin_run();
     let trigger = Arc::clone(&broker);
     let (safe_done, finished) = oneshot::channel();
-    let (suspended, suspension) = oneshot::channel();
+    let (suspended, suspension) = oneshot::channel::<Card>();
     let mut suspended = Some(suspended);
     let controller = tokio::spawn(async move {
-        suspension.await.expect("gate suspended");
+        let card = suspension.await.expect("gate suspended");
         finished.await.expect("safe future returned");
         // Current-thread execution: safe sends immediately before returning Ready,
         // so it really completed before this independent gate is denied.
-        assert!(trigger.resolve("gate", HitlResolution::Deny));
+        assert!(answer(&trigger, &card, HitlResolution::Deny));
     });
     let mut events = Vec::new();
     let result = timeout(
@@ -135,10 +137,10 @@ async fn spec_011_r5a_same_batch_success_survives_independent_denial() {
         execute_dag(
             &plan,
             Arc::new(PolicyGuard::new()),
-            broker,
+            &run,
             |event| {
                 if matches!(event, DagEvent::HitlSuspended { .. }) {
-                    suspended.take().unwrap().send(()).unwrap();
+                    suspended.take().unwrap().send(card_of(&event)).unwrap();
                 }
                 events.push(event);
             },
@@ -164,6 +166,11 @@ async fn spec_011_r5a_same_batch_success_survives_independent_denial() {
     );
     assert_unstarted(&events, "later");
     assert_unique_terminals(&events);
+    assert_eq!(
+        broker.live_approvals(),
+        0,
+        "the denied gate must not keep its registration"
+    );
 }
 
 #[tokio::test]
@@ -177,13 +184,14 @@ async fn spec_011_r5a_first_error_cancels_pending_and_skips_descendants() {
     ]);
     let (polled, pending_polled) = oneshot::channel();
     let (dropped, pending_dropped) = oneshot::channel();
+    let (broker, hitl_run) = begin_run();
     let mut events = Vec::new();
     let result = timeout(
         TEST_LIMIT,
         execute_dag(
             &plan,
             Arc::new(PolicyGuard::new()),
-            Arc::new(HitlBroker::new()),
+            &hitl_run,
             |event| events.push(event),
             scripted_executor(vec![
                 (
@@ -220,6 +228,11 @@ async fn spec_011_r5a_first_error_cancels_pending_and_skips_descendants() {
         )), "missing blocked descendant {id}: {events:?}");
     }
     assert_unique_terminals(&events);
+    assert_eq!(
+        broker.live_approvals(),
+        0,
+        "SPEC-011-R5c: an auto-approved Tier-0 plan registers no approval"
+    );
 }
 
 #[tokio::test]
@@ -230,15 +243,16 @@ async fn spec_011_r5a_sibling_error_interrupts_hitl_wait() {
         node("later", &[]),
         node("child", &["gate"]),
     ]);
-    let (suspended, suspension) = oneshot::channel();
+    let (suspended, suspension) = oneshot::channel::<()>();
     let mut suspended = Some(suspended);
+    let (broker, hitl_run) = begin_run();
     let mut events = Vec::new();
     let result = timeout(
         TEST_LIMIT,
         execute_dag(
             &plan,
             Arc::new(PolicyGuard::new()),
-            Arc::new(HitlBroker::new()),
+            &hitl_run,
             |event| {
                 if matches!(event, DagEvent::HitlSuspended { .. }) {
                     suspended.take().unwrap().send(()).unwrap();
@@ -261,6 +275,11 @@ async fn spec_011_r5a_sibling_error_interrupts_hitl_wait() {
     assert_unstarted(&events, "later");
     assert_unstarted(&events, "child");
     assert_unique_terminals(&events);
+    assert_eq!(
+        broker.live_approvals(),
+        0,
+        "a first-error halt must release the approval it was waiting on"
+    );
 }
 
 // Poll the scheduler once, then let the controlled tasks finish without polling
@@ -283,11 +302,12 @@ async fn spec_011_r5a_second_error_does_not_replace_first() {
     let (first_done, first_finished) = oneshot::channel();
     let (release_second, second_release) = oneshot::channel();
     let (second_done, second_finished) = oneshot::channel();
+    let (_broker, approval_run) = begin_run();
     let mut events = Vec::new();
     let mut run = Box::pin(execute_dag(
         &plan,
         Arc::new(PolicyGuard::new()),
-        Arc::new(HitlBroker::new()),
+        &approval_run,
         |event| events.push(event),
         scripted_executor(vec![
             (
@@ -334,11 +354,12 @@ async fn spec_011_r5b_panic_has_exact_node_and_unique_terminal() {
     let (crash_done, crash_finished) = oneshot::channel();
     let (release_error, error_release) = oneshot::channel();
     let (error_done, error_finished) = oneshot::channel();
+    let (_broker, approval_run) = begin_run();
     let mut events = Vec::new();
     let mut run = Box::pin(execute_dag(
         &plan,
         Arc::new(PolicyGuard::new()),
-        Arc::new(HitlBroker::new()),
+        &approval_run,
         |event| events.push(event),
         scripted_executor(vec![
             (
@@ -381,13 +402,14 @@ async fn assert_invalid_ids_rejected(ids: &[&str]) {
     let plan = plan(ids.iter().map(|id| node(id, &[])).collect());
     let calls = Arc::new(AtomicUsize::new(0));
     let called = Arc::clone(&calls);
+    let (broker, approval_run) = begin_run();
     let mut events = Vec::new();
     let result = timeout(
         TEST_LIMIT,
         execute_dag(
             &plan,
             Arc::new(PolicyGuard::new()),
-            Arc::new(HitlBroker::new()),
+            &approval_run,
             |event| events.push(event),
             Arc::new(move |_, _| -> ToolExecFuture {
                 called.fetch_add(1, Ordering::SeqCst);
@@ -403,6 +425,11 @@ async fn assert_invalid_ids_rejected(ids: &[&str]) {
         "invalid IDs executed tools: {ids:?}"
     );
     assert!(events.is_empty(), "invalid IDs emitted events: {events:?}");
+    assert_eq!(
+        broker.live_approvals(),
+        0,
+        "invalid IDs must be rejected before any approval is registered: {ids:?}"
+    );
     assert!(
         matches!(result, Err(AiError::Provider(_))),
         "invalid IDs accepted: {ids:?}"
@@ -475,11 +502,12 @@ async fn spec_011_r5b_settlement_uses_one_budget_and_reports_unknown_effects() {
         late_controller.release();
         failure_time
     });
+    let (_broker, approval_run) = begin_run();
     let mut events = Vec::new();
     let mut run = Box::pin(execute_dag(
         &plan,
         Arc::new(PolicyGuard::new()),
-        Arc::new(HitlBroker::new()),
+        &approval_run,
         |event| events.push(event),
         scripted_executor(vec![
             (
@@ -550,21 +578,46 @@ async fn spec_011_r5b_settlement_uses_one_budget_and_reports_unknown_effects() {
 #[tokio::test]
 async fn spec_011_r5a_hitl_approvals_remain_serial() {
     let plan = plan(vec![gate("first"), gate("second")]);
-    let broker = Arc::new(HitlBroker::new());
-    let trigger = Arc::clone(&broker);
-    let (first_suspended, first_suspension) = oneshot::channel();
-    let (second_suspended, second_suspension) = oneshot::channel();
+    let (broker, run) = begin_run();
+    let card_observer = Arc::clone(&broker);
+    let serial_observer = Arc::clone(&broker);
+    let (first_suspended, first_suspension) = oneshot::channel::<Card>();
+    let (second_suspended, second_suspension) = oneshot::channel::<Card>();
     let mut first_suspended = Some(first_suspended);
     let mut second_suspended = Some(second_suspended);
     let controller = tokio::spawn(async move {
-        first_suspension.await.unwrap();
-        assert!(
-            !trigger.resolve("second", HitlResolution::ApproveOnce),
-            "second card was registered concurrently"
+        let first = first_suspension.await.unwrap();
+        assert_eq!(
+            card_observer.live_approvals(),
+            1,
+            "SPEC-011-R5: the sibling gate must not register while the first card is open"
         );
-        assert!(trigger.resolve("first", HitlResolution::ApproveOnce));
-        second_suspension.await.unwrap();
-        assert!(trigger.resolve("second", HitlResolution::ApproveOnce));
+        assert!(
+            !serial_observer.resolve(
+                TEST_OWNER,
+                &first.run_id,
+                "second",
+                &first.approval_id,
+                HitlResolution::ApproveOnce
+            ),
+            "a reply addressed to the other node must not settle the open card"
+        );
+        assert!(answer(
+            &serial_observer,
+            &first,
+            HitlResolution::ApproveOnce
+        ));
+        let second = second_suspension.await.unwrap();
+        assert_eq!(
+            card_observer.live_approvals(),
+            1,
+            "answering the first card must release it before the second opens"
+        );
+        assert!(
+            !answer(&card_observer, &first, HitlResolution::ApproveOnce),
+            "a consumed approval id is single-use"
+        );
+        assert!(answer(&card_observer, &second, HitlResolution::ApproveOnce));
     });
     let mut events = Vec::new();
     let result = timeout(
@@ -572,13 +625,21 @@ async fn spec_011_r5a_hitl_approvals_remain_serial() {
         execute_dag(
             &plan,
             Arc::new(PolicyGuard::new()),
-            broker,
+            &run,
             |event| {
                 if let DagEvent::HitlSuspended { node_id, .. } = &event {
                     if node_id == "first" {
-                        first_suspended.take().unwrap().send(()).unwrap();
+                        first_suspended
+                            .take()
+                            .unwrap()
+                            .send(card_of(&event))
+                            .unwrap();
                     } else {
-                        second_suspended.take().unwrap().send(()).unwrap();
+                        second_suspended
+                            .take()
+                            .unwrap()
+                            .send(card_of(&event))
+                            .unwrap();
                     }
                 }
                 events.push(event);
@@ -594,4 +655,9 @@ async fn spec_011_r5a_hitl_approvals_remain_serial() {
     controller.await.unwrap();
     assert_eq!(result.len(), 2);
     assert_unique_terminals(&events);
+    assert_eq!(
+        broker.live_approvals(),
+        0,
+        "both cards of the serial run must be released"
+    );
 }

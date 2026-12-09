@@ -184,10 +184,13 @@ export interface FaultInjectionConfig {
   injectLlmStreamAbort: boolean;
 }
 
+/** Timeline events retain host approval identity for suspended steps. */
 export type DagEvent =
   | { node_started: { node_id: string; tool_name: string } }
   | {
       hitl_suspended: {
+        run_id: string;
+        approval_id: string;
         node_id: string;
         tool_name: string;
         risk_tier: RiskTier | string;
@@ -199,12 +202,15 @@ export type DagEvent =
   | { node_failed: { node_id: string; reason: string } }
   | { dependency_failed: { node_id: string; blocked_by: string } };
 
+/** Agent event payload carried inside a run-bound channel message. */
 export type AgentStreamEvent =
   | { token: { text: string } }
   | { thinking: { text: string } }
   | { node_started: { node_id: string; tool_name: string } }
   | {
       hitl_suspended: {
+        run_id: string;
+        approval_id: string;
         node_id: string;
         tool_name: string;
         risk_tier: RiskTier | string;
@@ -218,7 +224,15 @@ export type AgentStreamEvent =
   | { completed: { final_text: string; trace_id: string } }
   | { error: { message: string } };
 
+/** Host-generated run identity, independent of the wake trace, on every channel event. */
+export interface AgentStreamMessage {
+  run_id: string;
+  event: AgentStreamEvent;
+}
+
+/** Final invoke result must identify the same run as its channel. */
 export interface AgentTurnResult {
+  run_id: string;
   trace_id: string;
   final_text: string;
   completed_nodes?: Record<string, unknown>;
@@ -1040,35 +1054,46 @@ export async function syncZtoolsDir(dirPath?: string, traceId?: string): Promise
   };
 }
 
+/**
+ * Stream run-bound messages only until invoke settles; preview never executes tools
+ *
+ * @example await submitAgentPrompt(params, ({ run_id, event }) => console.log(run_id, event));
+ */
 export async function submitAgentPrompt(
   params: SubmitAgentPromptParams,
-  onEvent: (ev: AgentStreamEvent) => void,
+  onEvent: (message: AgentStreamMessage) => void,
 ): Promise<AgentTurnResult> {
   if (isTauriRuntime()) {
     const { Channel, invoke } = await import("@tauri-apps/api/core");
-    const channel = new Channel<AgentStreamEvent>();
-    channel.onmessage = (ev) => {
-      onEvent(ev);
+    const channel = new Channel<AgentStreamMessage>();
+    let open = true;
+    channel.onmessage = (message) => {
+      if (open) onEvent(message);
     };
-    return invoke<AgentTurnResult>("plugin:aitools|submit_agent_prompt", {
-      prompt: params.prompt,
-      traceId: params.traceId,
-      chips: params.chips,
-      profile: params.profile ?? "balanced",
-      onEvent: channel,
-    });
+    try {
+      return await invoke<AgentTurnResult>("plugin:aitools|submit_agent_prompt", {
+        prompt: params.prompt,
+        traceId: params.traceId,
+        chips: params.chips,
+        profile: params.profile ?? "balanced",
+        onEvent: channel,
+      });
+    } finally {
+      open = false;
+    }
   }
 
-  onEvent({ node_started: { node_id: "step_1", tool_name: "os.clipboard.read" } });
+  const runId = `preview-${crypto.randomUUID()}`;
+  onEvent({ run_id: runId, event: { node_started: { node_id: "step_1", tool_name: "os.clipboard.read" } } });
   await new Promise((r) => setTimeout(r, 80));
-  onEvent({ node_completed: { node_id: "step_1", output: { ok: true } } });
+  onEvent({ run_id: runId, event: { node_completed: { node_id: "step_1", output: { ok: true } } } });
   const text = `Preview response for "${params.prompt}" (${params.chips.length} context chip(s) attached).`;
   for (const chunk of text.split(" ")) {
-    onEvent({ token: { text: chunk + " " } });
+    onEvent({ run_id: runId, event: { token: { text: chunk + " " } } });
     await new Promise((r) => setTimeout(r, 18));
   }
-  onEvent({ completed: { final_text: text, trace_id: params.traceId } });
-  return { trace_id: params.traceId, final_text: text };
+  onEvent({ run_id: runId, event: { completed: { final_text: text, trace_id: params.traceId } } });
+  return { run_id: runId, trace_id: params.traceId, final_text: text };
 }
 
 export async function fetchDshLogs(limit = 100): Promise<LogRecord[]> {
@@ -1084,13 +1109,23 @@ export async function setFaultInjection(
   );
 }
 
+/**
+ * Resolve exactly one host approval; absent host or identity is never approval
+ *
+ * @example await resolveHitlStep("host-run", "write_note", "approval-1", "approve_once");
+ */
 export async function resolveHitlStep(
+  runId: string,
   nodeId: string,
+  approvalId: string,
   resolution: "approve_once" | "approve_session" | "deny",
 ): Promise<boolean> {
-  return (
-    (await invokeSafe<boolean>("plugin:aitools|resolve_hitl_step", { nodeId, resolution })) ?? true
-  );
+  if (![runId, nodeId, approvalId].every((id) => typeof id === "string" && id.trim().length > 0)) {
+    return false;
+  }
+  return (await invokeSafe<boolean>("plugin:aitools|resolve_hitl_step", {
+    runId, nodeId, approvalId, resolution,
+  })) === true;
 }
 
 export async function ingestFrontendLog(

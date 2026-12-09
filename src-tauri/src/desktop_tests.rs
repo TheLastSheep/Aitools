@@ -149,15 +149,25 @@ fn spec_016_r3_pre_focus_context_tray_and_focus_hide_guard() {
     assert_eq!(envelope.clipboard_preview.as_deref(), Some("hello context"));
     assert!(state.latest_context.lock().unwrap().is_some());
 
-    // Normal focus-loss auto-hides, while active HITL or drag guard suppresses hide.
+    // Normal focus-loss auto-hides, while a live HITL approval or a drag guard suppresses hide.
+    // The approval drives suppression through the broker's pending set, not a stored flag
+    // (SPEC-016-R3, SPEC-016-R6b).
     assert!(super::should_auto_hide_on_focus_loss(Some(&state)));
-    state
-        .hitl_active
-        .store(true, std::sync::atomic::Ordering::Relaxed);
-    assert!(!super::should_auto_hide_on_focus_loss(Some(&state)));
-    state
-        .hitl_active
-        .store(false, std::sync::atomic::Ordering::Relaxed);
+    let run = state.hitl_broker.begin_run("main");
+    let card = run.register(
+        "dup",
+        aitools_core::RiskTier::Tier2DestructiveOrExternal,
+        std::time::Duration::from_secs(30),
+    );
+    assert!(
+        !super::should_auto_hide_on_focus_loss(Some(&state)),
+        "a pending approval must keep the launcher visible"
+    );
+    drop(card);
+    assert!(
+        super::should_auto_hide_on_focus_loss(Some(&state)),
+        "releasing the approval must hand auto-hide back to the window"
+    );
     state.set_focus_hide_suppressed(true);
     assert!(!super::should_auto_hide_on_focus_loss(Some(&state)));
     state.set_focus_hide_suppressed(false);

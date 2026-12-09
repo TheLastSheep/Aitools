@@ -1,0 +1,2 @@
+launcher agent HITL identity browser audit passed: 4 runs, 3 explicit decisions; DOM 120 -> 119 and 120 -> 1 -> Expired; search round trips, stale-channel suppression, settlement-locked retry, unconfirmed notice settled by host success
+isolated Chrome profile cleanup verified

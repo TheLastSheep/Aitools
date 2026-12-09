@@ -1,0 +1,24 @@
+Node 6 native-adjacent readings (2026-12-09 UTC) — core benchmark, golden replay, static audit.
+These are not the signed-app wake/RSS gate, which stays BLOCKED.
+
+$ cargo bench --offline -p aitools-core --bench wake_latency -> exit 0 (two independent runs)
+  rerun: 1200-feature search: P50=972us, P99=1405us (budget: <= 5000us)
+  rerun: LMDB get_doc:        P50=0us, P99=1us (SPEC-000 P50 <= 300us, P99 <= 5000us)
+  first: 1200-feature search: P50=946us, P99=1350us (budget: <= 5000us)
+  first: LMDB get_doc:        P50=0us, P99=1us (SPEC-000 P50 <= 300us, P99 <= 5000us)
+
+1200 features, 200 searches, 200 storage reads. Search is below the 5,000 µs reading; LMDB is
+below P50 300 / P99 5,000 µs. 0 µs is whole-microsecond resolution, not zero cost. The runner
+compares readings; it does not hard-assert them.
+
+$ cargo run --offline -p aitools-cli -- harness replay tests/traces/*.ztrace --assert-no-anomalies
+  REPLAY OK tests/traces/agent_hitl.ztrace
+  REPLAY OK tests/traces/builtin_ecosystem.ztrace
+  REPLAY OK tests/traces/legacy_sync.ztrace
+  REPLAY OK tests/traces/sdk_telemetry.ztrace
+  REPLAY OK tests/traces/wake_context.ztrace
+  REPLAY OK tests/traces/wasm_devtools.ztrace
+  replay_ok=6 / 6
+
+$ cargo run --offline -p aitools-cli -- plugin audit plugins/builtin/* examples/plugins/*
+  audit_ok=11 / 11  (8 builtin + 3 examples, empty warnings)

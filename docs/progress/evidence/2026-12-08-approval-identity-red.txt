@@ -1,0 +1,51 @@
+warning: unused workspace dependency `enigo`
+  --> Cargo.toml:37:1
+   |
+37 | enigo = "0.3"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `enigo`
+warning: unused workspace dependency `xcap`
+  --> Cargo.toml:36:1
+   |
+36 | xcap = "0.3"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `xcap`
+warning: unused field `version` in `workspace.package`
+  --> Cargo.toml:18:1
+   |
+18 | version = "1.0.0"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.version`
+warning: workspace (manifest) generated 3 warnings
+    Blocking waiting for file lock on build directory
+   Compiling aitools-ai v1.0.0 (/Users/harris/Desktop/aitools/crates/aitools-ai)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 5.97s
+     Running unittests src/lib.rs (target/debug/build/aitools-ai/5118aed4c5918ed2/out/aitools_ai-5118aed4c5918ed2)
+
+running 2 tests
+
+thread 'approval::tests::spec_007_r7a_same_node_registration_preserves_first_receiver' (9334879) panicked at crates/aitools-ai/src/approval.rs:15:9:
+assertion `left == right` failed: registering another same-name node must not close the first approval receiver
+  left: Err(Closed)
+ right: Err(Empty)
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'approval::tests::spec_007_r7a_stale_resolution_cannot_approve_replacement' (9334880) panicked at crates/aitools-ai/src/approval.rs:34:9:
+stale reply was accepted=true; replacement received Ok(ApproveOnce)
+test approval::tests::spec_007_r7a_same_node_registration_preserves_first_receiver ... FAILED
+test approval::tests::spec_007_r7a_stale_resolution_cannot_approve_replacement ... FAILED
+
+failures:
+
+failures:
+    approval::tests::spec_007_r7a_same_node_registration_preserves_first_receiver
+    approval::tests::spec_007_r7a_stale_resolution_cannot_approve_replacement
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 32 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p aitools-ai --lib`

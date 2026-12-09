@@ -26,6 +26,7 @@ import {
   submitAgentPrompt,
   syncZtoolsDir,
   type AgentStreamEvent,
+  type AgentStreamMessage,
   type AiProfile,
   type ContextChip,
   type DagEvent,
@@ -98,6 +99,11 @@ const DEFAULT_HITL_TIMEOUT_MS = 120_000;
 
 type HitlDecision = "approve_once" | "approve_session" | "deny";
 
+/**
+ * Own launcher interaction state, including one non-overlapping run-bound Agent turn
+ *
+ * @example const store = createLauncherStore(); await store.submitAgentTurn("Read notes");
+ */
 export function createLauncherStore() {
   let dshStandalone = $state(isDshRoute());
   let mode = $state<LauncherMode>("search");
@@ -184,12 +190,31 @@ export function createLauncherStore() {
 
   // Interactive Agent & HITL state
   let agentProfile = $state<AiProfile>("balanced");
-  let agentStatus = $state<"idle" | "streaming" | "waiting_hitl" | "done" | "error">("idle");
+  let agentInFlight = $state(false);
+  let submissionTicket = 0;
+  let agentRunId: string | null = null;
+  let agentStatus = $state<"idle" | "streaming" | "waiting_hitl" | "uncertain" | "done" | "error">("idle");
   let agentPromptSubmitted = $state("");
   let agentResponse = $state("");
   let agentError = $state<string | null>(null);
+  /**
+   * A card whose local deadline or transport failed, with the host outcome still unknown
+   *
+   * Kept apart from `agentError` because expiry and a rejected `resolve_hitl_step` call are not
+   * evidence that the host skipped the action: the decision may already be queued or applied.
+   * A matching host success settles it, a host failure replaces it (`SPEC-017-R3m`).
+   * @example markHitlUncertain(card, "deadline"); // Warning, not a latched failure.
+   */
+  let unsettledHitl = $state<{
+    runId: string;
+    approvalId: string;
+    nodeId: string;
+    reason: string;
+  } | null>(null);
   let dagEvents = $state<DagEvent[]>([]);
   let pendingHitl = $state<{
+    runId: string;
+    approvalId: string;
     nodeId: string;
     toolName: string;
     riskTier: string;
@@ -924,20 +949,56 @@ export function createLauncherStore() {
     hitlIsResolving = false;
   }
 
+  /**
+   * Record that a card's host outcome is unknown, without latching the turn as failed
+   *
+   * @example markHitlUncertain(card, "The confirmation deadline passed…"); // Warning, not a latched failure.
+   */
+  function markHitlUncertain(
+    card: { runId: string; approvalId: string; nodeId: string },
+    reason: string,
+  ): void {
+    unsettledHitl = { runId: card.runId, approvalId: card.approvalId, nodeId: card.nodeId, reason };
+    clearHitlState();
+    agentStatus = "uncertain";
+  }
+
+  /**
+   * Expire the current card as an unsettled outcome, keeping the invoke lock held
+   *
+   * @example if (expireHitl()) return false; // No resolve IPC after the deadline.
+   */
   function expireHitl(): boolean {
     if (!pendingHitl || Date.now() < pendingHitl.expiresAt) return false;
-    clearHitlState();
-    agentStatus = "error";
-    agentError = "Confirmation expired before the action was approved.";
+    markHitlUncertain(
+      pendingHitl,
+      "The confirmation deadline passed before the host answered. The action may already have been approved or run.",
+    );
     return true;
   }
 
   /**
-   * Apply stream events; each suspension starts an independent confirmation card
+   * Finish a successful stream or invoke without reviving a failed turn
+   *
+   * Only a node-level success answers an unconfirmed card, so a run-level `completed` keeps the
+   * notice, and a turn the host already reported as failed is never revived (`SPEC-017-R3m`).
+   * @example completeAgentTurn("Summary"); // Preserves any earlier failure and output.
+   */
+  function completeAgentTurn(finalText: string): void {
+    if (agentStatus === "error") return;
+    clearHitlState();
+    if (!agentResponse && finalText) agentResponse = finalText;
+    agentStatus = "done";
+  }
+
+  /**
+   * Reduce current-run events, retaining only timeline settlement after failure
    *
    * @example applyAgentStreamEvent({ error: { message: "Turn stopped" } });
    */
   function applyAgentStreamEvent(ev: AgentStreamEvent): void {
+    if (agentStatus === "done") return;
+    if (agentStatus === "error" && !("node_completed" in ev || "node_failed" in ev || "dependency_failed" in ev)) return;
     if ("token" in ev) {
       agentResponse += ev.token.text;
       return;
@@ -947,12 +1008,16 @@ export function createLauncherStore() {
       return;
     }
     if ("hitl_suspended" in ev) {
+      const card = ev.hitl_suspended;
+      if (!card || ![card.run_id, card.node_id, card.approval_id].every((id) => typeof id === "string" && id.trim().length > 0)) return;
       const timeoutMs = Number(ev.hitl_suspended.timeout_ms);
       const boundedTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0
         ? Math.min(timeoutMs, 300_000)
         : DEFAULT_HITL_TIMEOUT_MS;
       dagEvents = [...dagEvents, { hitl_suspended: ev.hitl_suspended }];
       pendingHitl = {
+        runId: card.run_id,
+        approvalId: card.approval_id,
         nodeId: ev.hitl_suspended.node_id,
         toolName: ev.hitl_suspended.tool_name,
         riskTier: String(ev.hitl_suspended.risk_tier),
@@ -969,7 +1034,10 @@ export function createLauncherStore() {
       dagEvents = [...dagEvents, { node_completed: ev.node_completed }];
       if (pendingHitl?.nodeId === ev.node_completed.node_id) {
         clearHitlState();
-        agentStatus = "streaming";
+        if (agentStatus !== "error") agentStatus = "streaming";
+      } else if (unsettledHitl?.nodeId === ev.node_completed.node_id) {
+        unsettledHitl = null;
+        if (agentStatus === "uncertain") agentStatus = "streaming";
       }
       return;
     }
@@ -978,33 +1046,39 @@ export function createLauncherStore() {
         ...dagEvents,
         { node_failed: { node_id: ev.node_failed.node_id, reason: ev.node_failed.error } },
       ];
+      unsettledHitl = null;
       clearHitlState();
-      agentError = `Step ${ev.node_failed.node_id} failed: ${ev.node_failed.error}`;
+      agentError ??= `Step ${ev.node_failed.node_id} failed: ${ev.node_failed.error}`;
       agentStatus = "error";
       return;
     }
     if ("dependency_failed" in ev) {
       dagEvents = [...dagEvents, { dependency_failed: ev.dependency_failed }];
-      if (pendingHitl?.nodeId === ev.dependency_failed.node_id) clearHitlState();
+      unsettledHitl = null;
+      clearHitlState();
+      agentError ??= `Step ${ev.dependency_failed.node_id} skipped: ${ev.dependency_failed.blocked_by} did not complete.`;
       agentStatus = "error";
       return;
     }
     if ("completed" in ev) {
-      clearHitlState();
-      if (!agentResponse && ev.completed.final_text) {
-        agentResponse = ev.completed.final_text;
-      }
-      agentStatus = "done";
+      completeAgentTurn(ev.completed.final_text);
       return;
     }
     if ("error" in ev) {
+      unsettledHitl = null;
       if (pendingHitl?.nodeId) clearHitlState();
-      agentError = ev.error.message;
+      agentError ??= ev.error.message;
       agentStatus = "error";
     }
   }
 
-  async function submitAgentTurn(overridePrompt?: string) {
+  /**
+   * Acquire one submission ticket synchronously and retain it through invoke settlement
+   *
+   * @example await submitAgentTurn("Read my notes"); // A concurrent Enter is ignored.
+   */
+  async function submitAgentTurn(overridePrompt?: string): Promise<void> {
+    if (agentInFlight) return;
     const promptText = (overridePrompt ?? query).trim();
     const effectiveChips: ContextChip[] = [
       ...chips,
@@ -1016,6 +1090,10 @@ export function createLauncherStore() {
       agentError = "Enter a prompt or attach desktop context to run Agent.";
       return;
     }
+    const ticket = ++submissionTicket;
+    agentInFlight = true;
+    agentRunId = null;
+    let channelOpen = true;
     if (overridePrompt !== undefined) {
       query = overridePrompt;
     }
@@ -1024,6 +1102,7 @@ export function createLauncherStore() {
     agentPromptSubmitted = promptText || "Analyze attached desktop context";
     agentResponse = "";
     agentError = null;
+    unsettledHitl = null;
     dagEvents = [];
     clearHitlState();
 
@@ -1035,18 +1114,34 @@ export function createLauncherStore() {
           chips: effectiveChips,
           profile: agentProfile,
         },
-        applyAgentStreamEvent,
+        (message: AgentStreamMessage) => {
+          if (!channelOpen || ticket !== submissionTicket) return;
+          if (!message || typeof message.run_id !== "string" || !message.run_id.trim()) return;
+          if (!message.event || typeof message.event !== "object") return;
+          if (agentRunId !== null && message.run_id !== agentRunId) return;
+          if ("hitl_suspended" in message.event && message.event.hitl_suspended?.run_id !== message.run_id) return;
+          agentRunId = message.run_id;
+          applyAgentStreamEvent(message.event);
+        },
       );
-      if (!agentResponse && result.final_text) {
-        agentResponse = result.final_text;
+      if (ticket !== submissionTicket) return;
+      if (!result || typeof result.run_id !== "string" || !result.run_id.trim()
+        || (agentRunId !== null && result.run_id !== agentRunId)) {
+        throw new Error("Agent result has missing or mismatched run identity.");
       }
-      if (agentStatus === "streaming") {
-        agentStatus = "done";
-      }
+      agentRunId = result.run_id;
+      completeAgentTurn(result.final_text);
     } catch (err) {
+      if (ticket !== submissionTicket) return;
       clearHitlState();
-      agentError = err instanceof Error ? err.message : String(err);
+      agentError ??= err instanceof Error ? err.message : String(err);
       agentStatus = "error";
+    } finally {
+      channelOpen = false;
+      if (ticket === submissionTicket) {
+        clearHitlState();
+        agentInFlight = false;
+      }
     }
   }
 
@@ -1120,7 +1215,7 @@ export function createLauncherStore() {
   }
 
   /**
-   * Submit one decision; stale replies cannot mutate a terminal or replacement card
+   * Resolve the card's run/node/approval identity; stale replies cannot mutate its replacement
    *
    * @example await resolveHitl("approve_once"); // False if the card expired or was replaced.
    */
@@ -1135,7 +1230,7 @@ export function createLauncherStore() {
     hitlDecision = resolution;
     hitlIsResolving = true;
     try {
-      const accepted = await resolveHitlStep(card.nodeId, resolution);
+      const accepted = await resolveHitlStep(card.runId, card.nodeId, card.approvalId, resolution);
       if (pendingHitl !== card || expireHitl()) return false;
       if (!accepted) {
         hitlDecision = null;
@@ -1143,7 +1238,7 @@ export function createLauncherStore() {
       }
       if (resolution === "deny") {
         agentStatus = "error";
-        agentError = "Action denied by user.";
+        agentError ??= "Action denied by user.";
       } else {
         agentStatus = "streaming";
       }
@@ -1151,8 +1246,13 @@ export function createLauncherStore() {
     } catch (err) {
       if (pendingHitl !== card || expireHitl()) return false;
       hitlDecision = null;
-      agentError = err instanceof Error ? err.message : String(err);
-      agentStatus = "error";
+      // A rejected invoke proves only that delivery failed, not that the host skipped the
+      // decision, so this stays an unsettled warning rather than a latched failure.
+      markHitlUncertain(
+        card,
+        `The answer could not be delivered (${err instanceof Error ? err.message : String(err)}). ` +
+          "The action may still have been approved or run.",
+      );
       return false;
     } finally {
       if (pendingHitl === card) hitlIsResolving = false;
@@ -1336,6 +1436,7 @@ export function createLauncherStore() {
     get agentProfile() { return agentProfile; },
     set agentProfile(v: AiProfile) { agentProfile = v; },
     get agentStatus() { return agentStatus; },
+    get agentInFlight() { return agentInFlight; },
     get agentPromptSubmitted() { return agentPromptSubmitted; },
     get agentResponse() { return agentResponse; },
     get agentError() { return agentError; },
@@ -1343,6 +1444,7 @@ export function createLauncherStore() {
     get pendingHitl() { return pendingHitl; },
     get hitlDecision() { return hitlDecision; },
     get hitlIsResolving() { return hitlIsResolving; },
+    get hitlUncertainty() { return unsettledHitl ? unsettledHitl.reason : null; },
     get dshOpen() { return dshOpen; },
     get settingsOpen() { return settingsOpen; },
     get dshLogs() { return dshLogs; },

@@ -1,0 +1,13 @@
+$ svelte-check --tsconfig ./tsconfig.json
+Loading svelte-check in workspace: /Users/harris/Desktop/aitools/packages/renderer-svelte
+Getting Svelte diagnostics...
+
+/Users/harris/Desktop/aitools/packages/renderer-svelte/src/stores/launcher.svelte.ts:1082:11
+Error: This comparison appears to be unintentional because the types '"streaming"' and '"error"' have no overlap. 
+      agentRunId = result.run_id;
+      if (agentStatus !== "error") {
+        clearHitlState();
+
+====================================
+svelte-check found 1 error and 0 warnings in 1 file
+[ELIFECYCLE] Command failed with exit code 1.

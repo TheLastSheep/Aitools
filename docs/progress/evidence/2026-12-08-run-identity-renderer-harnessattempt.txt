@@ -1,0 +1,77 @@
+✖ spec_017_r3m_ticket_is_acquired_before_first_await_and_blocks_reentry (3.963667ms)
+✖ spec_017_r3m_expiry_does_not_release_invoke_lock_or_cancel_on_search (4.357833ms)
+✖ spec_017_r3m_error_does_not_release_invoke_lock_or_cancel_on_search (0.778708ms)
+
+Interrupted while running:
+
+⚠ tests/launcher-agent-crossrun.test.ts (tests/launcher-agent-crossrun.test.ts:1:1)
+✖ tests/launcher-agent-crossrun.test.ts (128918.811083ms)
+ℹ tests 4
+ℹ suites 0
+ℹ pass 0
+ℹ fail 3
+ℹ cancelled 1
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 128924.589833
+
+✖ failing tests:
+
+test at tests/launcher-agent-crossrun.test.ts:105:1
+✖ spec_017_r3m_ticket_is_acquired_before_first_await_and_blocks_reentry (3.963667ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + undefined
+  - true
+  
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-crossrun.test.ts:108:10)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1325:25)
+      at Test.start (node:internal/test_runner/test:1191:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:385:17) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/launcher-agent-crossrun.test.ts:122:3
+✖ spec_017_r3m_expiry_does_not_release_invoke_lock_or_cancel_on_search (4.357833ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(card)
+  
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-crossrun.test.ts:128:12)
+      at async Test.run (node:internal/test_runner/test:1332:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: null,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/launcher-agent-crossrun.test.ts:122:3
+✖ spec_017_r3m_error_does_not_release_invoke_lock_or_cancel_on_search (0.778708ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(card)
+  
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-crossrun.test.ts:128:12)
+      at async Test.run (node:internal/test_runner/test:1332:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: null,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/launcher-agent-crossrun.test.ts:1:1
+✖ tests/launcher-agent-crossrun.test.ts (128918.811083ms)
+  'Promise resolution is still pending but the event loop has already resolved'

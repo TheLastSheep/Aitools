@@ -1,0 +1,295 @@
+✖ spec_017_r3m_ticket_is_acquired_before_first_await_and_blocks_reentry (5.101917ms)
+✖ spec_017_r3m_expiry_does_not_release_invoke_lock_or_cancel_on_search (3.869584ms)
+✖ spec_017_r3m_error_does_not_release_invoke_lock_or_cancel_on_search (0.8335ms)
+✖ spec_017_r3m_old_run_accepted_cannot_mutate_new_card_clicked_false (0.773292ms)
+✖ spec_017_r3m_old_run_accepted_cannot_mutate_new_card_clicked_true (0.652833ms)
+✖ spec_017_r3m_old_run_negative_cannot_mutate_new_card_clicked_false (0.566375ms)
+✖ spec_017_r3m_old_run_negative_cannot_mutate_new_card_clicked_true (0.79275ms)
+✖ spec_017_r3m_old_run_rejected_cannot_mutate_new_card_clicked_false (1.426542ms)
+✖ spec_017_r3m_old_run_rejected_cannot_mutate_new_card_clicked_true (0.87425ms)
+✖ spec_017_r3m_malformed_or_mismatched_envelopes_never_change_the_bound_run (1.137833ms)
+✖ spec_017_r3m_invalid_result_identity_undefined_cannot_report_success (0.987167ms)
+✖ spec_017_r3m_invalid_result_identity__cannot_report_success (0.414167ms)
+✖ spec_017_r3m_invalid_result_identity_42_cannot_report_success (0.352167ms)
+✖ spec_017_r3m_invalid_result_identity_other-run_cannot_report_success (0.35125ms)
+✖ spec_017_r3m_failed_run_keeps_first_error_and_terminal_timeline_resolve (0.4515ms)
+✖ spec_017_r3m_failed_run_keeps_first_error_and_terminal_timeline_reject (0.351416ms)
+✖ spec_017_r3m_preview_uses_distinct_envelopes_and_never_fakes_approval (483.965333ms)
+ℹ tests 17
+ℹ suites 0
+ℹ pass 0
+ℹ fail 17
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1262.1715
+
+✖ failing tests:
+
+test at tests/launcher-agent-crossrun.test.ts:105:1
+✖ spec_017_r3m_ticket_is_acquired_before_first_await_and_blocks_reentry (5.101917ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + undefined
+  - true
+  
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-crossrun.test.ts:108:10)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1325:25)
+      at Test.start (node:internal/test_runner/test:1191:17)
+      at startSubtestAfterBootstrap (node:internal/test_runner/harness:385:17) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: true,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/launcher-agent-crossrun.test.ts:122:3
+✖ spec_017_r3m_expiry_does_not_release_invoke_lock_or_cancel_on_search (3.869584ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(card)
+  
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-crossrun.test.ts:128:12)
+      at async Test.run (node:internal/test_runner/test:1332:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: null,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/launcher-agent-crossrun.test.ts:122:3
+✖ spec_017_r3m_error_does_not_release_invoke_lock_or_cancel_on_search (0.8335ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(card)
+  
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-crossrun.test.ts:128:12)
+      at async Test.run (node:internal/test_runner/test:1332:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: null,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/launcher-agent-crossrun.test.ts:154:5
+✖ spec_017_r3m_old_run_accepted_cannot_mutate_new_card_clicked_false (0.773292ms)
+  AssertionError [ERR_ASSERTION]: the real channel must create the first run's card
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-crossrun.test.ts:159:14)
+      at async Test.run (node:internal/test_runner/test:1332:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: null,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/launcher-agent-crossrun.test.ts:154:5
+✖ spec_017_r3m_old_run_accepted_cannot_mutate_new_card_clicked_true (0.652833ms)
+  AssertionError [ERR_ASSERTION]: the real channel must create the first run's card
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-crossrun.test.ts:159:14)
+      at async Test.run (node:internal/test_runner/test:1332:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: null,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/launcher-agent-crossrun.test.ts:154:5
+✖ spec_017_r3m_old_run_negative_cannot_mutate_new_card_clicked_false (0.566375ms)
+  AssertionError [ERR_ASSERTION]: the real channel must create the first run's card
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-crossrun.test.ts:159:14)
+      at async Test.run (node:internal/test_runner/test:1332:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: null,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/launcher-agent-crossrun.test.ts:154:5
+✖ spec_017_r3m_old_run_negative_cannot_mutate_new_card_clicked_true (0.79275ms)
+  AssertionError [ERR_ASSERTION]: the real channel must create the first run's card
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-crossrun.test.ts:159:14)
+      at async Test.run (node:internal/test_runner/test:1332:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: null,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/launcher-agent-crossrun.test.ts:154:5
+✖ spec_017_r3m_old_run_rejected_cannot_mutate_new_card_clicked_false (1.426542ms)
+  AssertionError [ERR_ASSERTION]: the real channel must create the first run's card
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-crossrun.test.ts:159:14)
+      at async Test.run (node:internal/test_runner/test:1332:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: null,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/launcher-agent-crossrun.test.ts:154:5
+✖ spec_017_r3m_old_run_rejected_cannot_mutate_new_card_clicked_true (0.87425ms)
+  AssertionError [ERR_ASSERTION]: the real channel must create the first run's card
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-crossrun.test.ts:159:14)
+      at async Test.run (node:internal/test_runner/test:1332:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: null,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/launcher-agent-crossrun.test.ts:212:1
+✖ spec_017_r3m_malformed_or_mismatched_envelopes_never_change_the_bound_run (1.137833ms)
+  TypeError: Cannot use 'in' operator to search for 'token' in null
+      at applyAgentStreamEvent (/Users/harris/Desktop/aitools/packages/renderer-svelte/src/stores/launcher.svelte.ts:1010:15)
+      at channel.onmessage [as emit] (/Users/harris/Desktop/aitools/packages/renderer-svelte/src/lib/ipc.ts:686:7)
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-crossrun.test.ts:216:123)
+      at async Test.run (node:internal/test_runner/test:1332:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7)
+
+test at tests/launcher-agent-crossrun.test.ts:238:3
+✖ spec_017_r3m_invalid_result_identity_undefined_cannot_report_success (0.987167ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  'done' !== 'error'
+  
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-crossrun.test.ts:245:12)
+      at async Test.run (node:internal/test_runner/test:1332:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'done',
+    expected: 'error',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/launcher-agent-crossrun.test.ts:238:3
+✖ spec_017_r3m_invalid_result_identity__cannot_report_success (0.414167ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  'done' !== 'error'
+  
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-crossrun.test.ts:245:12)
+      at async Test.run (node:internal/test_runner/test:1332:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'done',
+    expected: 'error',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/launcher-agent-crossrun.test.ts:238:3
+✖ spec_017_r3m_invalid_result_identity_42_cannot_report_success (0.352167ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  'done' !== 'error'
+  
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-crossrun.test.ts:245:12)
+      at async Test.run (node:internal/test_runner/test:1332:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'done',
+    expected: 'error',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/launcher-agent-crossrun.test.ts:238:3
+✖ spec_017_r3m_invalid_result_identity_other-run_cannot_report_success (0.35125ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  'done' !== 'error'
+  
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-crossrun.test.ts:245:12)
+      at async Test.run (node:internal/test_runner/test:1332:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'done',
+    expected: 'error',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/launcher-agent-crossrun.test.ts:255:3
+✖ spec_017_r3m_failed_run_keeps_first_error_and_terminal_timeline_resolve (0.4515ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'streaming'
+  - 'error'
+  
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-crossrun.test.ts:271:12)
+      at async Test.run (node:internal/test_runner/test:1332:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'streaming',
+    expected: 'error',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/launcher-agent-crossrun.test.ts:255:3
+✖ spec_017_r3m_failed_run_keeps_first_error_and_terminal_timeline_reject (0.351416ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + 'streaming'
+  - 'error'
+  
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-crossrun.test.ts:271:12)
+      at async Test.run (node:internal/test_runner/test:1332:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 'streaming',
+    expected: 'error',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/launcher-agent-crossrun.test.ts:288:1
+✖ spec_017_r3m_preview_uses_distinct_envelopes_and_never_fakes_approval (483.965333ms)
+  AssertionError [ERR_ASSERTION]: The "string" argument must be of type string. Received type undefined (undefined)
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-crossrun.test.ts:293:10)
+      at async Test.run (node:internal/test_runner/test:1332:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: undefined,
+    expected: /^preview-/,
+    operator: 'match',
+    diff: 'simple'
+  }

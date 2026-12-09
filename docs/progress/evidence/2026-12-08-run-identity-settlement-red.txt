@@ -1,0 +1,41 @@
+Forced re-optimization of dependencies
+✖ spec_017_r3m_settlement_retires_cards_even_after_local_denial (5.996875ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 584.782709
+
+✖ failing tests:
+
+test at tests/launcher-agent-crossrun.test.ts:288:1
+✖ spec_017_r3m_settlement_retires_cards_even_after_local_denial (5.996875ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  + actual - expected
+  
+  + {
+  +   approvalId: 'approval-a',
+  +   arguments: {
+  +     content: 'safe'
+  +   },
+  +   expiresAt: 121000,
+  +   nodeId: 'write_note',
+  +   riskTier: 'Tier1StateMutating',
+  +   runId: 'run-a',
+  +   toolName: 'os.files.write'
+  + }
+  - null
+  
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-crossrun.test.ts:300:10)
+      at async Test.run (node:internal/test_runner/test:1332:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:385:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: { runId: 'run-a', approvalId: 'approval-a', nodeId: 'write_note', toolName: 'os.files.write', riskTier: 'Tier1StateMutating', arguments: { content: 'safe' }, expiresAt: 121000 },
+    expected: null,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

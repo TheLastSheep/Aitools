@@ -1,0 +1,17 @@
+isolated Chrome profile cleanup verified
+node:internal/modules/run_main:107
+    triggerUncaughtException(
+    ^
+
+AssertionError [ERR_ASSERTION]: headless browser did not start; exit=null, signal=null
+
+    at file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-hitl-browser.mjs:49:10 {
+  generatedMessage: false,
+  code: 'ERR_ASSERTION',
+  actual: undefined,
+  expected: true,
+  operator: '==',
+  diff: 'simple'
+}
+
+Node.js v24.18.0

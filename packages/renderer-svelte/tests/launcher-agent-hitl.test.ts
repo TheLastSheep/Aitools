@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
+import type { AgentStreamEvent } from "../src/lib/ipc.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const vite = await createServer({
@@ -55,7 +56,7 @@ function installGlobals(t: { after(fn: () => void): void }): TestContext {
         });
       }
       if (command.endsWith("|submit_agent_prompt")) {
-        return { trace_id: String(args.traceId ?? "trace"), final_text: "" };
+        return { run_id: `fixture-run-${calls.length}`, trace_id: String(args.traceId ?? "trace"), final_text: "" };
       }
       return null;
     },
@@ -98,9 +99,14 @@ function installGlobals(t: { after(fn: () => void): void }): TestContext {
   };
 }
 
-function suspendedEvent(timeoutMs = 120_000) {
+/** Create reducer-local cards; cross-run tests use real submit channels instead.
+ * @example store.applyAgentStreamEvent(suspendedEvent(10_000));
+ */
+function suspendedEvent(timeoutMs = 120_000): Extract<AgentStreamEvent, { hitl_suspended: unknown }> {
   return {
     hitl_suspended: {
+      run_id: "reducer-run",
+      approval_id: crypto.randomUUID(),
       node_id: "write_note",
       tool_name: "os.files.write",
       risk_tier: "Tier1StateMutating",
@@ -173,10 +179,20 @@ test("spec_017_r3j_expired_and_duplicate_hitl_decisions_cannot_reach_the_host", 
   const rejectedAfterExpiry = await store.resolveHitl("approve_once");
   assert.equal(rejectedAfterExpiry, false);
   assert.equal(store.pendingHitl, null);
-  assert.equal(store.agentStatus, "error");
-  assert.match(store.agentError, /expired/i);
+  // SPEC-017-R3m: local expiry is an unsettled warning, not a latched host failure.
+  assert.equal(store.agentStatus, "uncertain");
+  assert.equal(store.agentError, null);
+  assert.match(store.hitlUncertainty, /deadline passed/i);
+  assert.doesNotMatch(store.hitlUncertainty, /was not sent|was not approved|没有发送/i);
   assert.equal(store.dagEvents.length, 3);
   assert.equal(env.calls.filter(({ command }) => command.endsWith("|resolve_hitl_step")).length, 1);
+
+  // A matching host success for the same node settles the uncertain state (`SPEC-017-R3m`).
+  store.applyAgentStreamEvent({
+    node_completed: { node_id: "write_note", output: { ok: true } },
+  });
+  assert.equal(store.hitlUncertainty, null);
+  assert.equal(store.agentStatus, "streaming");
 });
 
 test("spec_017_r3j_tier_two_never_grants_session_approval", async (t) => {
@@ -265,21 +281,26 @@ test("spec_017_r3l_late_replies_cannot_overwrite_terminal_state", async (t) => {
       event: { node_failed: { node_id: "write_note", error: "denied by policy" } },
       status: "error",
       error: "Step write_note failed: denied by policy",
+      notice: null,
     },
     {
       event: { completed: { final_text: "finished", trace_id: "trace" } },
       status: "done",
       error: null,
+      notice: null,
     },
     {
       event: { error: { message: "host stopped" } },
       status: "error",
       error: "host stopped",
+      notice: null,
     },
     {
       event: null,
-      status: "error",
-      error: "Confirmation expired before the action was approved.",
+      // SPEC-017-R3m: expiry leaves the turn unsettled; a late reply cannot change that.
+      status: "uncertain",
+      error: null,
+      notice: "The confirmation deadline passed before the host answered. The action may already have been approved or run.",
     },
   ];
 
@@ -305,6 +326,7 @@ test("spec_017_r3l_late_replies_cannot_overwrite_terminal_state", async (t) => {
         const outcome = await pending;
         assert.equal(store.agentStatus, terminal.status);
         assert.equal(store.agentError, terminal.error);
+        assert.equal(store.hitlUncertainty, terminal.notice ?? null);
         assert.equal(store.pendingHitl, null);
         assert.equal(store.hitlDecision, null);
         assert.equal(store.hitlIsResolving, false);
@@ -420,8 +442,11 @@ test("spec_017_r3l_deadline_ticks_and_expiry_block_decisions", async (t) => {
     assert.equal(store.pendingHitl, null);
     assert.equal(store.hitlDecision, null);
     assert.equal(store.hitlIsResolving, false);
-    assert.equal(store.agentStatus, "error");
-    assert.match(store.agentError, /expired/i);
+    // SPEC-017-R3m: expiry blocks the decision but never claims the host skipped the action.
+    assert.equal(store.agentStatus, "uncertain");
+    assert.equal(store.agentError, null);
+    assert.match(store.hitlUncertainty, /deadline passed/i);
+    assert.doesNotMatch(store.hitlUncertainty, /was not sent|was not approved|没有发送/i);
     assert.equal(store.remainingHitlSeconds(), 0);
     assert.equal(await store.resolveHitl(resolution), false);
     assert.equal(env.calls.filter(({ command }) => command.endsWith("|resolve_hitl_step")).length, 0);

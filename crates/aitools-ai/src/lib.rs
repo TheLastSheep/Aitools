@@ -3,6 +3,7 @@
 //! Strictly adheres to `SPEC-000`: depends on `aitools-core`, `aitools-telemetry` and, for
 //! relay mapping only (`SPEC-018-R5.6`), the dependency-free `aitools-relay`.
 
+pub mod approval;
 pub mod broker;
 pub mod clip_sync;
 pub mod context_fusion;

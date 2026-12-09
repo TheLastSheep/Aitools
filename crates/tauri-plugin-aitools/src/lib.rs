@@ -46,9 +46,10 @@ pub use plugin_window::{build_plugin_window, build_plugin_window_with_props};
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
+use aitools_ai::approval::{HitlBroker, HitlRun};
 use aitools_ai::broker::{ModelBroker, ModelProfile, ModelProfileKind, ProviderKind};
 use aitools_ai::context_fusion::{suggest_zero_query_actions, ContextEnvelope, QuickAgentAction};
 use aitools_ai::hitl::PolicyGuard;
@@ -58,7 +59,7 @@ use aitools_ai::launcher::evaluate_launcher_input;
 use aitools_ai::launcher::LauncherDecision;
 use aitools_ai::planner::{
     execute_agent_prompt, execute_dag, AgentPromptChip, AgentPromptRequest, AgentStreamEvent,
-    AgentTurnResult, DagEvent, DagPlan, HitlBroker, HitlResolution,
+    AgentTurnResult, DagEvent, DagPlan, HitlResolution,
 };
 use aitools_ai::registry::ToolRegistry;
 use aitools_core::{
@@ -190,10 +191,10 @@ pub struct AitoolsState {
     pub tool_registry: RwLock<ToolRegistry>,
     /// Centralized multi-provider AI model & quota broker.
     pub model_broker: Arc<RwLock<ModelBroker>>,
-    /// Risk-tier policy guard enforcing HITL approvals.
-    pub policy_guard: Arc<PolicyGuard>,
-    /// Broker coordinating pending HITL confirmation steps.
+    /// Broker coordinating pending HITL confirmations per run (`SPEC-007-R7a`).
     pub hitl_broker: Arc<HitlBroker>,
+    /// Single active desktop agent run slot (`SPEC-016-R6b`).
+    pub(crate) agent_run: Arc<AgentRunSlots>,
     /// Runtime DSH fault injection toggles.
     pub faults: Arc<Mutex<FaultInjectionConfig>>,
     /// Most recent pre-focus context captured on global wake.
@@ -202,8 +203,6 @@ pub struct AitoolsState {
     pub http_client: reqwest::Client,
     /// Coordinates loaded ZTools/built-in plugins, 3-tier preloads, and OS bridges.
     pub sessions: Arc<PluginSessionManager>,
-    /// Indicates an active HITL approval blocking focus-loss auto-hide (`SPEC-016-R3`).
-    pub hitl_active: Arc<AtomicBool>,
     /// Manual guard suppressing focus-loss auto-hide during window drag/modal state (`SPEC-016-R3`).
     pub focus_hide_suppressed: Arc<AtomicBool>,
 }
@@ -309,13 +308,12 @@ impl AitoolsState {
             js_bridge: Mutex::new(JsBridgeHost::new()),
             tool_registry: RwLock::new(registry),
             model_broker,
-            policy_guard: Arc::new(PolicyGuard::new()),
             hitl_broker: Arc::new(HitlBroker::new()),
+            agent_run: Arc::new(AgentRunSlots::default()),
             faults,
             latest_context: Mutex::new(None),
             http_client,
             sessions,
-            hitl_active: Arc::new(AtomicBool::new(false)),
             focus_hide_suppressed: Arc::new(AtomicBool::new(false)),
         })
     }
@@ -372,16 +370,74 @@ impl AitoolsState {
     }
 
     /// Returns `true` when focus-loss auto-hide on the main launcher window should be suppressed (`SPEC-016-R3`).
+    ///
+    /// A live approval counts as focus-relevant state even when the run forgot to set the
+    /// manual flag, so the pending set of the broker is the authority and the manual flag is
+    /// only an extra reason (`SPEC-016-R6b`). Deriving it this way means a dropped run cannot
+    /// leave the window hiding while a card is still on screen.
     #[must_use]
     pub fn is_focus_hide_suppressed(&self) -> bool {
-        self.hitl_active.load(Ordering::Relaxed)
-            || self.focus_hide_suppressed.load(Ordering::Relaxed)
+        self.hitl_broker.has_pending() || self.focus_hide_suppressed.load(Ordering::Relaxed)
     }
 
     /// Updates manual focus-loss hide suppression (e.g. during active drag/dialog state).
     pub fn set_focus_hide_suppressed(&self, suppressed: bool) {
         self.focus_hide_suppressed
             .store(suppressed, Ordering::Relaxed);
+    }
+}
+
+/// Counts the holders of the single active agent run slot, so a second request is refused
+/// instead of queued (`SPEC-016-R6b`).
+///
+/// The count is deliberately greater than one while a single logical run is alive: the
+/// command future holds one slot and each [`AgentRunLease`] handed to `spawn_blocking` holds
+/// another. The slot frees when the last holder drops, which is the point where no host-side
+/// OS effect of that run can still land.
+#[derive(Debug, Default)]
+struct AgentRunSlots(AtomicUsize);
+
+impl AgentRunSlots {
+    /// Takes the run slot, or returns `None` when another run is already live.
+    fn try_acquire(self: &Arc<Self>) -> Option<AgentRunLease> {
+        self.0
+            .compare_exchange(0, 1, Ordering::Acquire, Ordering::Relaxed)
+            .is_ok()
+            .then(|| AgentRunLease {
+                slots: Arc::clone(self),
+            })
+    }
+
+    /// Registers an additional holder for the run that is already active.
+    fn hold(self: &Arc<Self>) -> AgentRunLease {
+        self.0.fetch_add(1, Ordering::AcqRel);
+        AgentRunLease {
+            slots: Arc::clone(self),
+        }
+    }
+}
+
+/// One holder of the active agent run slot. Deliberately not `Clone`: code that hands the run
+/// to another task must call [`AgentRunSlots::hold`] so the extra owner is recorded instead of
+/// pretending a single owner moved twice.
+struct AgentRunLease {
+    slots: Arc<AgentRunSlots>,
+}
+
+impl Drop for AgentRunLease {
+    fn drop(&mut self) {
+        // `checked_sub` keeps an accounting mistake from wrapping the counter to a huge value,
+        // which would wedge the host: every later request would read the run slot as busy.
+        let outcome = self
+            .slots
+            .0
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                count.checked_sub(1)
+            });
+        debug_assert!(
+            outcome.is_ok(),
+            "an agent run lease was dropped more times than it was held"
+        );
     }
 }
 
@@ -745,37 +801,28 @@ fn zero_query_suggestions<R: Runtime>(
     Ok(suggest_zero_query_actions(&envelope))
 }
 
-struct ResetBoolGuard(Arc<AtomicBool>);
-
-impl Drop for ResetBoolGuard {
-    fn drop(&mut self) {
-        self.0.store(false, Ordering::Relaxed);
-    }
-}
-
-/// Tracks approval focus protection for the prompt stream (`SPEC-016-R6a`).
-fn update_hitl_focus_guard(flag: &AtomicBool, event: &AgentStreamEvent) {
-    if matches!(event, AgentStreamEvent::HitlSuspended { .. }) {
-        flag.store(true, Ordering::Relaxed);
-    }
-    // A sibling terminal event says nothing about the pending approval. Resolution
-    // releases its guard; ResetBoolGuard covers denial, timeout and outer drop.
-}
-
 /// Builds the shared desktop dispatcher without blocking async workers (SPEC-016-R6a).
 ///
 /// Only read-only OS work is supported. Cancelling the DAG wrapper stops waiting, but
 /// does not prove that a queued or running blocking OS read stopped. There is no
 /// rollback or strict wall-clock cancellation guarantee for the underlying read.
+///
+/// Every tool call takes an extra holder on `slots`, so the agent run stays owned until the
+/// OS effect it started has actually landed (`SPEC-016-R6b`).
 fn build_tool_executor(
+    slots: Arc<AgentRunSlots>,
 ) -> impl Fn(String, Value) -> aitools_ai::planner::ToolExecFuture + Send + Sync + 'static {
-    |tool_name, args| {
+    move |tool_name, args| {
+        let held = slots.hold();
         Box::pin(async move {
-            tokio::task::spawn_blocking(move || execute_host_tool(&tool_name, args))
-                .await
-                .map_err(|err| {
-                    aitools_ai::AiError::Provider(format!("host tool task failed: {err}"))
-                })?
+            tokio::task::spawn_blocking(move || {
+                let outcome = execute_host_tool(&tool_name, args);
+                // Release after the read returns; before that the effect is still in flight.
+                drop(held);
+                outcome
+            })
+            .await
+            .map_err(|err| aitools_ai::AiError::Provider(format!("host tool task failed: {err}")))?
         })
     }
 }
@@ -840,13 +887,39 @@ fn execute_host_tool(
     }
 }
 
+/// Opens one host agent run: takes the single active-run slot and creates a HITL run and a
+/// policy guard owned by that run (`SPEC-016-R6b`).
+///
+/// The owner is `label`, which the caller reads from the invoking webview and the renderer
+/// cannot supply, so approvals and session grants stay bound to the surface that asked for
+/// them. A second request is refused rather than queued, which keeps two runs from sharing
+/// either the approval stream or the policy decision history.
+///
+/// # Errors
+///
+/// Returns `"agent_run_busy"` while another run still holds the slot.
+fn begin_agent_run(
+    state: &AitoolsState,
+    label: &str,
+) -> std::result::Result<(AgentRunLease, HitlRun, Arc<PolicyGuard>), String> {
+    let slot = state
+        .agent_run
+        .try_acquire()
+        .ok_or_else(|| "agent_run_busy".to_string())?;
+    Ok((
+        slot,
+        state.hitl_broker.begin_run(label),
+        Arc::new(PolicyGuard::new()),
+    ))
+}
+
 #[tauri::command]
 async fn submit_agent_prompt<R: Runtime>(
     prompt: String,
     trace_id: String,
     chips: Vec<AgentPromptChip>,
     profile: Option<String>,
-    on_event: Channel<AgentStreamEvent>,
+    on_event: Channel<AgentStreamMessage>,
     webview: tauri::Webview<R>,
     state: tauri::State<'_, AitoolsState>,
 ) -> std::result::Result<AgentTurnResult, String> {
@@ -860,8 +933,8 @@ async fn submit_agent_prompt<R: Runtime>(
         return Err("DSH fault injected: LLM stream aborted".to_string());
     }
 
-    let _guard_reset = ResetBoolGuard(Arc::clone(&state.hitl_active));
-    let hitl_flag = Arc::clone(&state.hitl_active);
+    let (_run_slot, hitl_run, policy_guard) = begin_agent_run(&state, webview.label())?;
+    let run_id = hitl_run.id().to_owned();
     let broker_snapshot = state
         .model_broker
         .read()
@@ -872,9 +945,7 @@ async fn submit_agent_prompt<R: Runtime>(
         .read()
         .map_err(|_| "tool registry lock poisoned".to_string())?
         .clone();
-    let policy_guard = Arc::clone(&state.policy_guard);
-    let hitl_broker = Arc::clone(&state.hitl_broker);
-    let executor = Arc::new(build_tool_executor());
+    let executor = Arc::new(build_tool_executor(Arc::clone(&state.agent_run)));
     let profile_kind = ModelProfileKind::parse_lenient(profile.as_deref().unwrap_or("balanced"));
     let keys = KeychainApiKeyProvider;
 
@@ -890,15 +961,30 @@ async fn submit_agent_prompt<R: Runtime>(
         &keys,
         &registry_snapshot,
         policy_guard,
-        hitl_broker,
+        &hitl_run,
         move |ev| {
-            update_hitl_focus_guard(&hitl_flag, &ev);
-            let _ = on_event.send(ev);
+            let _ = on_event.send(AgentStreamMessage {
+                run_id: run_id.clone(),
+                event: ev,
+            });
         },
         executor,
     )
     .await
     .map_err(|e| e.to_string())
+}
+
+/// One prompt-stream frame: the run that produced it plus the event (`SPEC-016-R6b`).
+///
+/// The envelope lets the renderer drop late frames of an abandoned run instead of applying
+/// them to the next turn. DAG frames need no envelope because `DagEvent::HitlSuspended`
+/// already names its run.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct AgentStreamMessage {
+    /// Identifier of the agent run that emitted `event`.
+    pub run_id: String,
+    /// Streamed planner event.
+    pub event: AgentStreamEvent,
 }
 
 #[tauri::command]
@@ -918,20 +1004,14 @@ async fn run_agent_dag<R: Runtime>(
         return Err("DSH fault injected: LLM stream aborted".to_string());
     }
 
-    let _guard_reset = ResetBoolGuard(Arc::clone(&state.hitl_active));
-    let hitl_flag = Arc::clone(&state.hitl_active);
-    let guard = Arc::clone(&state.policy_guard);
-    let broker = Arc::clone(&state.hitl_broker);
-    let executor = Arc::new(build_tool_executor());
+    let (_run_slot, hitl_run, guard) = begin_agent_run(&state, webview.label())?;
+    let executor = Arc::new(build_tool_executor(Arc::clone(&state.agent_run)));
 
     execute_dag(
         &plan,
         guard,
-        broker,
+        &hitl_run,
         move |ev| {
-            if matches!(ev, DagEvent::HitlSuspended { .. }) {
-                hitl_flag.store(true, Ordering::Relaxed);
-            }
             let _ = on_event.send(ev);
         },
         executor,
@@ -946,19 +1026,29 @@ async fn run_agent_dag<R: Runtime>(
 #[serde(transparent)]
 pub struct HashMapStringValue(std::collections::HashMap<String, Value>);
 
+/// Answers one approval card, requiring all four identities to match a live registration.
+///
+/// The owner is the calling webview label, never a value from the renderer, so a guest cannot
+/// answer a card raised for another owner (`SPEC-016-R6b`). A mismatch returns `false` and
+/// consumes nothing; focus suppression follows the broker, so a rejected answer leaves the
+/// live card protecting the window.
+///
+/// # Errors
+///
+/// Returns a `"forbidden (403): ..."` string when called from a `plugin-*` guest webview.
 #[tauri::command]
 fn resolve_hitl_step<R: Runtime>(
+    run_id: String,
     node_id: String,
+    approval_id: String,
     resolution: HitlResolution,
     webview: tauri::Webview<R>,
     state: tauri::State<'_, AitoolsState>,
 ) -> std::result::Result<bool, String> {
     ensure_host_webview(webview.label())?;
-    let resolved = state.hitl_broker.resolve(&node_id, resolution);
-    if resolved {
-        state.hitl_active.store(false, Ordering::Relaxed);
-    }
-    Ok(resolved)
+    Ok(state
+        .hitl_broker
+        .resolve(webview.label(), &run_id, &node_id, &approval_id, resolution))
 }
 
 #[tauri::command]
@@ -1312,30 +1402,261 @@ mod tests {
     use base64::Engine as _;
     use tempfile::TempDir;
 
+    /// The label the host reads from `webview.label()` for the launcher window.
+    const HOST_OWNER: &str = "main";
+
+    fn host_tier2_card(run: &HitlRun, node_id: &str) -> aitools_ai::approval::HitlRegistration {
+        run.register(
+            node_id,
+            aitools_core::RiskTier::Tier2DestructiveOrExternal,
+            std::time::Duration::from_secs(30),
+        )
+    }
+
     #[test]
-    fn spec_016_r6a_sibling_completion_preserves_pending_focus_guard() {
-        let flag = AtomicBool::new(false);
-        update_hitl_focus_guard(
-            &flag,
-            &AgentStreamEvent::HitlSuspended {
-                node_id: "approval".into(),
-                tool_name: "unsupported".into(),
-                risk_tier: aitools_core::RiskTier::Tier2DestructiveOrExternal,
-                arguments: json!({}),
-                timeout_ms: 120_000,
-            },
-        );
-        assert!(flag.load(Ordering::Relaxed));
-        update_hitl_focus_guard(
-            &flag,
-            &AgentStreamEvent::NodeCompleted {
-                node_id: "sibling".into(),
-                output: json!({ "retained": true }),
-            },
+    fn spec_016_r6a_resolving_one_card_keeps_the_sibling_card_protecting_focus() {
+        let dir = TempDir::new().expect("temp dir");
+        let state = AitoolsState::open(dir.path().join("db"), None, &[]).expect("state");
+        let (_slot, run, _guard) = begin_agent_run(&state, HOST_OWNER).expect("run");
+        let first = host_tier2_card(&run, "first");
+        let second = host_tier2_card(&run, "second");
+
+        assert!(
+            state.hitl_broker.resolve(
+                HOST_OWNER,
+                run.id(),
+                "first",
+                first.approval_id(),
+                HitlResolution::ApproveOnce,
+            ),
+            "the first card must answer its own identities"
         );
         assert!(
-            flag.load(Ordering::Relaxed),
-            "sibling completion must not release pending approval focus"
+            state.is_focus_hide_suppressed(),
+            "settling one approval must not release the pending sibling"
+        );
+        drop(second);
+        drop(run);
+        assert!(
+            !state.is_focus_hide_suppressed(),
+            "the last card leaving must release the window"
+        );
+    }
+
+    #[test]
+    fn spec_016_r6b_second_run_is_refused_without_queueing_or_registering_a_card() {
+        let dir = TempDir::new().expect("temp dir");
+        let state = AitoolsState::open(dir.path().join("db"), None, &[]).expect("state");
+        let (slot, run, _guard) = begin_agent_run(&state, HOST_OWNER).expect("first run");
+
+        assert!(
+            matches!(begin_agent_run(&state, HOST_OWNER), Err(err) if err == "agent_run_busy"),
+            "a second live run must be refused instead of queued"
+        );
+        assert!(
+            !state.hitl_broker.has_pending(),
+            "a refused run must not register an approval"
+        );
+
+        let card = host_tier2_card(&run, "dup");
+        drop(card);
+        drop(run);
+        drop(slot);
+        assert!(
+            begin_agent_run(&state, HOST_OWNER).is_ok(),
+            "settling a run must free the single active-run slot"
+        );
+    }
+
+    #[test]
+    fn spec_016_r6b_focus_suppression_follows_the_broker_pending_set() {
+        let dir = TempDir::new().expect("temp dir");
+        let state = AitoolsState::open(dir.path().join("db"), None, &[]).expect("state");
+        assert!(
+            !state.is_focus_hide_suppressed(),
+            "an idle host must still hide on focus loss"
+        );
+
+        let (_slot, run, _guard) = begin_agent_run(&state, HOST_OWNER).expect("run");
+        assert!(
+            !state.is_focus_hide_suppressed(),
+            "a run with no card must not block auto-hide"
+        );
+
+        let card = host_tier2_card(&run, "dup");
+        assert!(
+            state.is_focus_hide_suppressed(),
+            "a live approval must suppress focus-loss auto-hide"
+        );
+
+        state.set_focus_hide_suppressed(true);
+        drop(card);
+        assert!(
+            state.is_focus_hide_suppressed(),
+            "the manual drag guard keeps suppressing until it is cleared"
+        );
+        state.set_focus_hide_suppressed(false);
+        assert!(
+            !state.is_focus_hide_suppressed(),
+            "releasing the last card must hand auto-hide back to the window"
+        );
+    }
+
+    #[test]
+    fn spec_016_r6b_a_card_only_answers_the_run_and_owner_that_raised_it() {
+        let dir = TempDir::new().expect("temp dir");
+        let state = AitoolsState::open(dir.path().join("db"), None, &[]).expect("state");
+        let (_slot, run, _guard) = begin_agent_run(&state, HOST_OWNER).expect("run");
+        // Keep the registration alive: dropping it closes the channel and prunes the card.
+        let card = host_tier2_card(&run, "dup");
+        let approval_id = card.approval_id().to_owned();
+
+        let wrong = [
+            ("plugin-evil", run.id(), "dup", "foreign webview label"),
+            (HOST_OWNER, "another-run", "dup", "foreign run identity"),
+            (HOST_OWNER, run.id(), "other-node", "foreign node identity"),
+        ];
+        for (owner, other_run, node_id, why) in wrong {
+            assert!(
+                !state.hitl_broker.resolve(
+                    owner,
+                    other_run,
+                    node_id,
+                    &approval_id,
+                    HitlResolution::ApproveOnce,
+                ),
+                "{why} must not be able to answer the card"
+            );
+            assert!(
+                state.hitl_broker.has_pending(),
+                "a refused answer must leave the card answerable"
+            );
+        }
+
+        assert!(
+            state.hitl_broker.resolve(
+                HOST_OWNER,
+                run.id(),
+                "dup",
+                &approval_id,
+                HitlResolution::ApproveOnce,
+            ),
+            "all four identities matching must settle the card"
+        );
+        assert!(
+            !state.hitl_broker.resolve(
+                HOST_OWNER,
+                run.id(),
+                "dup",
+                &approval_id,
+                HitlResolution::Deny,
+            ),
+            "an approval must be single-use"
+        );
+    }
+
+    #[test]
+    fn spec_016_r6b_each_run_carries_its_own_policy_history() {
+        let dir = TempDir::new().expect("temp dir");
+        let state = AitoolsState::open(dir.path().join("db"), None, &[]).expect("state");
+        let (slot, run, first) = begin_agent_run(&state, HOST_OWNER).expect("first run");
+        first.approve_for_session("mcp.shell.exec");
+        assert!(
+            matches!(
+                first.evaluate(
+                    "mcp.shell.exec",
+                    aitools_core::RiskTier::Tier1StateMutating,
+                    "session grant",
+                    &json!({}),
+                    false,
+                ),
+                aitools_ai::hitl::GateDecision::Allow
+            ),
+            "the granting run must honour its own session approval"
+        );
+        drop(run);
+        drop(slot);
+
+        let (_slot, _run, second) = begin_agent_run(&state, HOST_OWNER).expect("next run");
+        assert!(
+            !Arc::ptr_eq(&first, &second),
+            "each run must build its own policy guard"
+        );
+        assert!(
+            matches!(
+                second.evaluate(
+                    "mcp.shell.exec",
+                    aitools_core::RiskTier::Tier1StateMutating,
+                    "carried-over grant",
+                    &json!({}),
+                    false,
+                ),
+                aitools_ai::hitl::GateDecision::RequireSessionApproval { .. }
+            ),
+            "a session grant from an earlier run must not carry over"
+        );
+    }
+
+    #[test]
+    fn spec_016_r6b_slot_stays_busy_while_a_blocking_holder_lives() {
+        let slots = Arc::new(AgentRunSlots::default());
+        let outer = slots.try_acquire().expect("run slot");
+        let inner = slots.hold();
+
+        assert!(
+            slots.try_acquire().is_none(),
+            "an in-flight OS read keeps the run owned"
+        );
+        drop(outer);
+        assert!(
+            slots.try_acquire().is_none(),
+            "the slot frees only when the last holder is gone"
+        );
+        drop(inner);
+        assert!(
+            slots.try_acquire().is_some(),
+            "a settled run must release the slot"
+        );
+    }
+
+    #[test]
+    fn spec_016_r6b_prompt_frames_are_enveloped_with_the_run_id() {
+        let frame = AgentStreamMessage {
+            run_id: "run-1".into(),
+            event: AgentStreamEvent::NodeCompleted {
+                node_id: "copy".into(),
+                output: json!({ "retained": true }),
+            },
+        };
+        let wire = serde_json::to_value(&frame).expect("frame must be serializable");
+        assert_eq!(wire["run_id"], "run-1", "every frame names its run");
+        // `AgentStreamEvent` is externally tagged, matching the shape the launcher reducer reads.
+        assert_eq!(wire["event"]["node_completed"]["node_id"], "copy");
+    }
+
+    #[test]
+    fn spec_016_r6b_dispatcher_releases_every_holder_once_the_dag_settles() {
+        let dir = TempDir::new().expect("temp dir");
+        let root = dir.path().join("files");
+        std::fs::create_dir(&root).expect("fixture directory");
+        let state = AitoolsState::open(dir.path().join("db"), None, &[]).expect("state");
+
+        let (result, _events) = run_host_dispatcher_dag(
+            &state,
+            "os.files.find",
+            json!({ "root": root, "pattern": "nothing" }),
+        );
+        assert!(
+            result.is_ok(),
+            "the read-only fixture must settle: {result:?}"
+        );
+        assert!(
+            !state.hitl_broker.has_pending(),
+            "a Tier-0 DAG must leave no approval behind"
+        );
+        assert!(
+            state.agent_run.try_acquire().is_some(),
+            "the blocking OS read must release its holder before the slot frees"
         );
     }
 
@@ -1355,7 +1676,8 @@ mod tests {
                 depends_on: vec![],
             }],
         };
-        let executor = build_tool_executor();
+        let (_slot, run, guard) = begin_agent_run(state, HOST_OWNER).expect("fixture run slot");
+        let executor = build_tool_executor(Arc::clone(&state.agent_run));
         let mut events = Vec::new();
         let result = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -1364,8 +1686,8 @@ mod tests {
             .expect("host fixture runtime")
             .block_on(execute_dag(
                 &plan,
-                Arc::clone(&state.policy_guard),
-                Arc::clone(&state.hitl_broker),
+                guard,
+                &run,
                 |event| events.push(event),
                 Arc::new(executor),
             ));

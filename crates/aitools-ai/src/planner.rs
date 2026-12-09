@@ -11,10 +11,10 @@ use std::time::Duration;
 use aitools_core::RiskTier;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::sync::oneshot;
 use tokio::task::{Id, JoinError, JoinSet};
 use tracing::{info_span, Instrument};
 
+use crate::approval::HitlRun;
 use crate::broker::{ApiKeyProvider, ModelBroker, ModelProfileKind};
 use crate::harness::{prune_tool_output, PromptSanitizer};
 use crate::hitl::{GateDecision, PolicyGuard};
@@ -58,6 +58,10 @@ pub enum DagEvent {
         tool_name: String,
     },
     HitlSuspended {
+        /// Host-owned run identity this approval belongs to (`SPEC-011-R5c`).
+        run_id: String,
+        /// Single-use approval identity issued for this suspension only.
+        approval_id: String,
         node_id: String,
         tool_name: String,
         risk_tier: RiskTier,
@@ -89,47 +93,19 @@ pub enum HitlResolution {
     Deny,
 }
 
-/// Coordinates `tokio::sync::oneshot` channels for suspended HITL tool nodes.
-#[derive(Default)]
-pub struct HitlBroker {
-    pending: Mutex<HashMap<String, oneshot::Sender<HitlResolution>>>,
-}
-
-impl HitlBroker {
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Registers a waiter for `node_id` and returns the receiver half.
-    pub fn register(&self, node_id: &str) -> oneshot::Receiver<HitlResolution> {
-        let (tx, rx) = oneshot::channel();
-        self.pending
-            .lock()
-            .expect("hitl broker mutex poisoned")
-            .insert(node_id.to_string(), tx);
-        rx
-    }
-
-    /// Resolves a suspended `node_id`, waking the waiting async task immediately.
-    pub fn resolve(&self, node_id: &str, resolution: HitlResolution) -> bool {
-        let tx = self
-            .pending
-            .lock()
-            .expect("hitl broker mutex poisoned")
-            .remove(node_id);
-        tx.is_some_and(|sender| sender.send(resolution).is_ok())
-    }
-}
-
+/// Boxed future returned by a DAG tool executor for one node invocation.
 pub type ToolExecFuture = Pin<Box<dyn Future<Output = Result<Value>> + Send>>;
 
-/// Executes a [`DagPlan`] using `JoinSet` for independent nodes and `oneshot` HITL suspension.
+/// Executes a [`DagPlan`] using `JoinSet` for independent nodes and run-scoped HITL suspension.
 ///
 /// The first observed failure stops dispatch. Successful payloads remain in the event stream
 /// even on error; pending tasks get abort requests with a single 100 ms settlement budget.
 /// Cancellation does not undo external effects. A responsive runtime and nonblocking event
 /// callback are required; dropping this future does not guarantee terminal event delivery.
+///
+/// `hitl` is the host-owned run required by `SPEC-011-R5c`: every suspension registers a
+/// single-use approval under that run and releases it when the wait ends, so a node name never
+/// identifies a decision. The planner cannot invent a run identity.
 ///
 /// # Errors
 ///
@@ -139,7 +115,7 @@ pub type ToolExecFuture = Pin<Box<dyn Future<Output = Result<Value>> + Send>>;
 pub async fn execute_dag<F, E>(
     plan: &DagPlan,
     guard: Arc<PolicyGuard>,
-    hitl_broker: Arc<HitlBroker>,
+    hitl: &HitlRun,
     mut on_event: E,
     executor: Arc<F>,
 ) -> Result<HashMap<String, Value>>
@@ -215,36 +191,41 @@ where
                     &node.arguments,
                     false,
                 ) {
-                    let rx = hitl_broker.register(&node.id);
-                    on_event(DagEvent::HitlSuspended {
-                        node_id: node.id.clone(),
-                        tool_name: node.tool_name.clone(),
-                        risk_tier: node.risk_tier,
-                        arguments: node.arguments.clone(),
-                        timeout_ms: HITL_TIMEOUT.as_millis().try_into().unwrap_or(u64::MAX),
-                    });
-                    // Only one approval card at a time, but never stop observing siblings.
-                    // Pin one timeout so successful siblings cannot extend the approval window.
-                    let approval = tokio::time::timeout(HITL_TIMEOUT, rx);
-                    tokio::pin!(approval);
-                    let resolution = loop {
-                        // Biased select without Tokio's dev-only `macros` feature.
-                        // join_next_with_id is cancel-safe when its pending future is dropped.
-                        let response = std::future::poll_fn(|cx| {
-                            let mut next = std::pin::pin!(join_set.join_next_with_id());
-                            if let Poll::Ready(Some(result)) = next.as_mut().poll(cx) {
-                                return Poll::Ready(ControlFlow::Continue(result));
-                            }
-                            approval.as_mut().poll(cx).map(ControlFlow::Break)
-                        }).await;
-                        match response {
-                            ControlFlow::Continue(result) => {
-                                progress.record_join(result, &mut task_nodes, &mut on_event);
-                                if progress.halt.is_some() {
-                                    break None;
+                    let mut registration = hitl.register(&node.id, node.risk_tier, HITL_TIMEOUT);
+                    let resolution = {
+                        on_event(DagEvent::HitlSuspended {
+                            run_id: hitl.id().to_owned(),
+                            approval_id: registration.approval_id().to_owned(),
+                            node_id: node.id.clone(),
+                            tool_name: node.tool_name.clone(),
+                            risk_tier: node.risk_tier,
+                            arguments: node.arguments.clone(),
+                            timeout_ms: HITL_TIMEOUT.as_millis().try_into().unwrap_or(u64::MAX),
+                        });
+                        // Only one approval card at a time, but never stop observing siblings.
+                        // Pin one timeout so successful siblings cannot extend the approval window.
+                        let approval =
+                            tokio::time::timeout(HITL_TIMEOUT, registration.receiver_mut());
+                        tokio::pin!(approval);
+                        loop {
+                            // Biased select without Tokio's dev-only `macros` feature.
+                            // join_next_with_id is cancel-safe when its pending future is dropped.
+                            let response = std::future::poll_fn(|cx| {
+                                let mut next = std::pin::pin!(join_set.join_next_with_id());
+                                if let Poll::Ready(Some(result)) = next.as_mut().poll(cx) {
+                                    return Poll::Ready(ControlFlow::Continue(result));
                                 }
+                                approval.as_mut().poll(cx).map(ControlFlow::Break)
+                            }).await;
+                            match response {
+                                ControlFlow::Continue(result) => {
+                                    progress.record_join(result, &mut task_nodes, &mut on_event);
+                                    if progress.halt.is_some() {
+                                        break None;
+                                    }
+                                }
+                                ControlFlow::Break(response) => break Some(response),
                             }
-                            ControlFlow::Break(response) => break Some(response),
                         }
                     };
                     if let Some(resolution) = resolution {
@@ -259,6 +240,12 @@ where
                             }),
                             Ok(Ok(resolution)) => match resolution {
                                 HitlResolution::ApproveOnce => Ok(()),
+                                // Second gate only: `SPEC-007-R7a` makes the broker refuse a
+                                // Tier-2 session grant without consuming the approval, so a
+                                // host-reachable flow never delivers this variant. A planner
+                                // built on another broker must still not grant it, hence the
+                                // check stays and is exercised directly by
+                                // `spec_007_r7_three_tier_hitl_policy_guard`-level coverage.
                                 HitlResolution::ApproveSession => {
                                     if node.risk_tier == RiskTier::Tier2DestructiveOrExternal {
                                         Err(AiError::HitlDenied {
@@ -568,6 +555,10 @@ pub enum AgentStreamEvent {
     },
     /// Execution suspended awaiting user HITL confirmation.
     HitlSuspended {
+        /// Host-owned run identity guarding this approval (`SPEC-016-R6b`).
+        run_id: String,
+        /// Single-use approval identity; a reply must carry it back unchanged.
+        approval_id: String,
         /// Unique node identifier awaiting decision.
         node_id: String,
         /// Registered tool name.
@@ -617,6 +608,8 @@ pub enum AgentStreamEvent {
 /// Final return payload of `submit_agent_prompt` (`SPEC-016-R6`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AgentTurnResult {
+    /// Host-owned run identity that served this turn (`SPEC-016-R6b`).
+    pub run_id: String,
     /// Correlation trace identifier.
     pub trace_id: String,
     /// Complete response text produced for the prompt.
@@ -641,6 +634,10 @@ pub struct AgentPromptRequest<'a> {
 /// Plans and executes an agent prompt turn with streaming tokens, DAG tool execution, and
 /// strict `PolicyGuard` HITL enforcement (`SPEC-016-R6`).
 ///
+/// The caller supplies the host-owned `hitl` run and a `guard` created for that run, so a Tier-1
+/// session grant and every approval identity stay inside one execution (`SPEC-011-R5c`). The
+/// returned [`AgentTurnResult::run_id`] is the same run identity the stream events carry.
+///
 /// # Errors
 ///
 /// Returns [`AiError`] if quota checks fail, a live provider fails, or a HITL-gated tool is denied.
@@ -655,7 +652,7 @@ pub async fn execute_agent_prompt<F, E>(
     keys: &dyn ApiKeyProvider,
     registry: &ToolRegistry,
     guard: Arc<PolicyGuard>,
-    hitl_broker: Arc<HitlBroker>,
+    hitl: &HitlRun,
     on_event: E,
     executor: Arc<F>,
 ) -> Result<AgentTurnResult>
@@ -791,6 +788,7 @@ where
                     trace_id: req.trace_id.to_string(),
                 });
                 return Ok(AgentTurnResult {
+                    run_id: hitl.id().to_owned(),
                     trace_id: req.trace_id.to_string(),
                     final_text,
                     completed_nodes: HashMap::new(),
@@ -823,7 +821,7 @@ where
             let completed_nodes = match execute_dag(
                 &plan,
                 guard,
-                hitl_broker,
+                hitl,
                 move |dag_ev| {
                     if let Ok(mut cb) = dag_cb.lock() {
                         cb(map_dag_event(dag_ev));
@@ -873,6 +871,7 @@ where
                 trace_id: req.trace_id.to_string(),
             });
             return Ok(AgentTurnResult {
+                run_id: hitl.id().to_owned(),
                 trace_id: req.trace_id.to_string(),
                 final_text: synthesis,
                 completed_nodes,
@@ -893,7 +892,7 @@ where
             match execute_dag(
                 &plan,
                 guard,
-                hitl_broker,
+                hitl,
                 move |dag_ev| {
                     if let Ok(mut cb) = dag_cb.lock() {
                         cb(map_dag_event(dag_ev));
@@ -926,6 +925,7 @@ where
         });
 
         Ok(AgentTurnResult {
+            run_id: hitl.id().to_owned(),
             trace_id: req.trace_id.to_string(),
             final_text,
             completed_nodes,
@@ -941,12 +941,16 @@ fn map_dag_event(ev: DagEvent) -> AgentStreamEvent {
             AgentStreamEvent::NodeStarted { node_id, tool_name }
         }
         DagEvent::HitlSuspended {
+            run_id,
+            approval_id,
             node_id,
             tool_name,
             risk_tier,
             arguments,
             timeout_ms,
         } => AgentStreamEvent::HitlSuspended {
+            run_id,
+            approval_id,
             node_id,
             tool_name,
             risk_tier,
@@ -1130,8 +1134,97 @@ fn split_stream_chunks(text: &str) -> Vec<String> {
 mod terminal_tests;
 
 #[cfg(test)]
-mod tests {
+#[path = "planner_identity_tests.rs"]
+mod identity_tests;
+
+/// Shared helpers for the executor test modules; compiled only for `cargo test`.
+#[cfg(test)]
+pub(crate) mod test_support {
     use super::*;
+    use crate::approval::{HitlBroker, HitlRun};
+
+    /// Caller identity the host would read from `webview.label()` (`SPEC-016-R6b`).
+    pub const TEST_OWNER: &str = "main";
+
+    /// The four identities a suspension event hands the host, kept so a driver can answer
+    /// the exact card it saw (`SPEC-011-R5c`).
+    #[derive(Clone, Debug)]
+    pub struct Card {
+        pub run_id: String,
+        pub node_id: String,
+        pub approval_id: String,
+    }
+
+    /// Starts one run on a fresh broker, modelling a single accepted host request.
+    pub fn begin_run() -> (Arc<HitlBroker>, HitlRun) {
+        let broker = Arc::new(HitlBroker::new());
+        let run = broker.begin_run(TEST_OWNER);
+        (broker, run)
+    }
+
+    pub fn card_of(event: &DagEvent) -> Card {
+        match event {
+            DagEvent::HitlSuspended {
+                run_id,
+                node_id,
+                approval_id,
+                ..
+            } => Card {
+                run_id: run_id.clone(),
+                node_id: node_id.clone(),
+                approval_id: approval_id.clone(),
+            },
+            other => panic!("expected a HITL suspension event, got {other:?}"),
+        }
+    }
+
+    pub fn card_of_agent(event: &AgentStreamEvent) -> Card {
+        match event {
+            AgentStreamEvent::HitlSuspended {
+                run_id,
+                node_id,
+                approval_id,
+                ..
+            } => Card {
+                run_id: run_id.clone(),
+                node_id: node_id.clone(),
+                approval_id: approval_id.clone(),
+            },
+            other => panic!("expected a HITL suspension event, got {other:?}"),
+        }
+    }
+
+    /// Delivers one decision for a captured card through the broker's identity check.
+    pub fn answer(broker: &HitlBroker, card: &Card, resolution: HitlResolution) -> bool {
+        broker.resolve(
+            TEST_OWNER,
+            &card.run_id,
+            &card.node_id,
+            &card.approval_id,
+            resolution,
+        )
+    }
+
+    /// Answers the approval carried by a DAG suspension event with all four identities.
+    pub fn decide(broker: &HitlBroker, ev: &DagEvent, resolution: HitlResolution) -> bool {
+        answer(broker, &card_of(ev), resolution)
+    }
+
+    /// Same decision path for the agent stream projection of a suspension.
+    pub fn decide_agent(
+        broker: &HitlBroker,
+        ev: &AgentStreamEvent,
+        resolution: HitlResolution,
+    ) -> bool {
+        answer(broker, &card_of_agent(ev), resolution)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::test_support::{decide, decide_agent, TEST_OWNER};
+    use super::*;
+    use crate::approval::HitlBroker;
 
     #[tokio::test]
     async fn spec_011_r2_executes_parallel_dag_and_suspends_on_hitl() {
@@ -1165,6 +1258,7 @@ mod tests {
         let guard = Arc::new(PolicyGuard::new());
         let broker = Arc::new(HitlBroker::new());
         let broker_trigger = Arc::clone(&broker);
+        let run = broker.begin_run(TEST_OWNER);
         let events = Arc::new(Mutex::new(Vec::new()));
         let events_cb = Arc::clone(&events);
 
@@ -1175,10 +1269,10 @@ mod tests {
         let results = execute_dag(
             &plan,
             guard,
-            broker,
+            &run,
             move |ev| {
-                if let DagEvent::HitlSuspended { ref node_id, .. } = ev {
-                    assert!(broker_trigger.resolve(node_id, HitlResolution::ApproveOnce));
+                if matches!(ev, DagEvent::HitlSuspended { .. }) {
+                    assert!(decide(&broker_trigger, &ev, HitlResolution::ApproveOnce));
                 }
                 events_cb.lock().expect("events").push(ev);
             },
@@ -1194,6 +1288,10 @@ mod tests {
         assert!(events.lock().expect("events").iter().any(
             |e| matches!(e, DagEvent::HitlSuspended { node_id, .. } if node_id == "write_out")
         ));
+        assert!(
+            !broker.has_pending(),
+            "a settled approval must not stay registered"
+        );
     }
 
     #[tokio::test]
@@ -1210,22 +1308,19 @@ mod tests {
         };
         let broker = Arc::new(HitlBroker::new());
         let broker_trigger = Arc::clone(&broker);
+        let run = broker.begin_run(TEST_OWNER);
+        let run_id = run.id().to_owned();
         let event = Arc::new(Mutex::new(None));
         let event_cb = Arc::clone(&event);
 
         let result = execute_dag(
             &plan,
             Arc::new(PolicyGuard::new()),
-            broker,
+            &run,
             move |ev| {
-                if let DagEvent::HitlSuspended {
-                    ref node_id,
-                    timeout_ms,
-                    ..
-                } = ev
-                {
+                if let DagEvent::HitlSuspended { timeout_ms, .. } = ev {
                     event_cb.lock().expect("event").replace(ev.clone());
-                    assert!(broker_trigger.resolve(node_id, HitlResolution::ApproveOnce));
+                    assert!(decide(&broker_trigger, &ev, HitlResolution::ApproveOnce));
                     assert_eq!(timeout_ms, 120_000);
                 }
             },
@@ -1238,14 +1333,31 @@ mod tests {
 
         assert!(result.contains_key("write_out"));
         let suspended = event.lock().expect("event").take().expect("HITL event");
+        let approval_id = match &suspended {
+            DagEvent::HitlSuspended {
+                run_id: ev_run,
+                approval_id,
+                ..
+            } => {
+                assert_eq!(*ev_run, run_id, "the card names the run that raised it");
+                approval_id.clone()
+            }
+            other => panic!("expected a HITL suspension event, got {other:?}"),
+        };
         let mapped = map_dag_event(suspended);
         assert!(matches!(
-            mapped,
+            &mapped,
             AgentStreamEvent::HitlSuspended {
                 timeout_ms: 120_000,
+                run_id: mapped_run,
+                approval_id: mapped_approval,
                 ..
-            }
+            } if mapped_run == &run_id && mapped_approval == &approval_id
         ));
+        assert!(
+            !broker.has_pending(),
+            "the decision must release the registration"
+        );
     }
 
     #[tokio::test]
@@ -1278,16 +1390,17 @@ mod tests {
         };
         let broker = Arc::new(HitlBroker::new());
         let broker_trigger = Arc::clone(&broker);
+        let run = broker.begin_run(TEST_OWNER);
         let events = Arc::new(Mutex::new(Vec::new()));
         let events_cb = Arc::clone(&events);
 
         let err = execute_dag(
             &plan,
             Arc::new(PolicyGuard::new()),
-            broker,
+            &run,
             move |ev| {
-                if let DagEvent::HitlSuspended { ref node_id, .. } = ev {
-                    assert!(broker_trigger.resolve(node_id, HitlResolution::Deny));
+                if matches!(ev, DagEvent::HitlSuspended { .. }) {
+                    assert!(decide(&broker_trigger, &ev, HitlResolution::Deny));
                 }
                 events_cb.lock().expect("events").push(ev);
             },
@@ -1302,6 +1415,10 @@ mod tests {
             err,
             AiError::HitlDenied { ref reason, .. } if reason == "denied by user"
         ));
+        assert!(
+            !broker.has_pending(),
+            "the decision must release the registration"
+        );
         let recorded = events.lock().expect("events");
         let kinds: Vec<String> = recorded
             .iter()
@@ -1360,11 +1477,13 @@ mod tests {
         };
         let events = Arc::new(Mutex::new(Vec::new()));
         let events_cb = Arc::clone(&events);
+        let hitl = Arc::new(HitlBroker::new());
+        let run = hitl.begin_run(TEST_OWNER);
 
         let err = execute_dag(
             &plan,
             Arc::new(PolicyGuard::new()),
-            Arc::new(HitlBroker::new()),
+            &run,
             move |ev| {
                 events_cb.lock().expect("events").push(ev);
             },
@@ -1378,6 +1497,10 @@ mod tests {
         assert!(
             matches!(err, AiError::HitlDenied { ref reason, .. } if reason.contains("timed out")),
             "unexpected error: {err:?}"
+        );
+        assert!(
+            !hitl.has_pending(),
+            "an expired confirmation must release its registration without a host-side reset"
         );
         let recorded = events.lock().expect("events");
         assert!(recorded
@@ -1423,16 +1546,17 @@ mod tests {
         };
         let broker = Arc::new(HitlBroker::new());
         let broker_trigger = Arc::clone(&broker);
+        let run = broker.begin_run(TEST_OWNER);
         let events = Arc::new(Mutex::new(Vec::new()));
         let events_cb = Arc::clone(&events);
 
         let err = execute_dag(
             &plan,
             Arc::new(PolicyGuard::new()),
-            broker,
+            &run,
             move |ev| {
-                if let DagEvent::HitlSuspended { ref node_id, .. } = ev {
-                    assert!(broker_trigger.resolve(node_id, HitlResolution::Deny));
+                if matches!(ev, DagEvent::HitlSuspended { .. }) {
+                    assert!(decide(&broker_trigger, &ev, HitlResolution::Deny));
                 }
                 events_cb.lock().expect("events").push(ev);
             },
@@ -1480,10 +1604,12 @@ mod tests {
                 })
                 .collect(),
         };
+        let hitl = Arc::new(HitlBroker::new());
+        let bounds_run = hitl.begin_run(TEST_OWNER);
         let err = execute_dag(
             &too_many,
             Arc::new(PolicyGuard::new()),
-            Arc::new(HitlBroker::new()),
+            &bounds_run,
             |_| {},
             Arc::new(|_, _| Box::pin(async { Ok(json!({})) }) as ToolExecFuture),
         )
@@ -1510,10 +1636,11 @@ mod tests {
                 },
             ],
         };
+        let pipe_run = hitl.begin_run(TEST_OWNER);
         let out = execute_dag(
             &pipe_plan,
             Arc::new(PolicyGuard::new()),
-            Arc::new(HitlBroker::new()),
+            &pipe_run,
             |_| {},
             Arc::new(|tool, args| {
                 Box::pin(async move {
@@ -1562,26 +1689,48 @@ mod tests {
             }],
         };
 
+        // SPEC-007-R7a: the broker refuses a Tier-2 session grant without consuming the
+        // approval, so the card stays live and the host can still settle it. The planner's
+        // own Tier-2 check is the second gate behind that refusal.
+        let t2_run = hitl.begin_run(TEST_OWNER);
         let hitl_session_try = Arc::clone(&hitl);
+        let session_answer = Arc::new(Mutex::new(None));
+        let session_answer_cb = Arc::clone(&session_answer);
         let denied = execute_dag(
             &plan_tier2,
             Arc::clone(&guard),
-            Arc::clone(&hitl),
+            &t2_run,
             move |ev| {
-                if let DagEvent::HitlSuspended { node_id, .. } = ev {
-                    hitl_session_try.resolve(&node_id, HitlResolution::ApproveSession);
+                if matches!(ev, DagEvent::HitlSuspended { .. }) {
+                    let refused = decide(&hitl_session_try, &ev, HitlResolution::ApproveSession);
+                    session_answer_cb.lock().expect("answer").replace(refused);
+                    assert!(decide(&hitl_session_try, &ev, HitlResolution::Deny));
                 }
             },
             Arc::new(|_, _| Box::pin(async { Ok(json!({ "ok": true })) }) as ToolExecFuture),
         )
         .await
         .unwrap_err();
-        assert!(matches!(denied, AiError::HitlDenied { .. }));
+        assert_eq!(
+            session_answer.lock().expect("answer").take(),
+            Some(false),
+            "a Tier-2 approval must not accept a session grant"
+        );
+        assert!(
+            matches!(denied, AiError::HitlDenied { ref reason, .. } if reason == "denied by user"),
+            "the refusal must leave the card answerable: {denied:?}"
+        );
+        assert!(
+            !hitl.has_pending(),
+            "the deny must release the Tier-2 registration"
+        );
 
         // Now execute submit_agent_prompt offline against @shell tool with per-call ApproveOnce.
+        // SPEC-016-R6b: the prompt turn is its own run with its own policy guard.
         let events = Arc::new(Mutex::new(Vec::new()));
         let events_cb = Arc::clone(&events);
         let hitl_once = Arc::clone(&hitl);
+        let prompt_run = hitl.begin_run(TEST_OWNER);
         let res = execute_agent_prompt(
             AgentPromptRequest {
                 prompt: "Run @shell command",
@@ -1597,11 +1746,11 @@ mod tests {
             &broker,
             &keys,
             &registry,
-            Arc::clone(&guard),
-            hitl,
+            Arc::new(PolicyGuard::new()),
+            &prompt_run,
             move |ev| {
-                if let AgentStreamEvent::HitlSuspended { ref node_id, .. } = ev {
-                    assert!(hitl_once.resolve(node_id, HitlResolution::ApproveOnce));
+                if matches!(ev, AgentStreamEvent::HitlSuspended { .. }) {
+                    assert!(decide_agent(&hitl_once, &ev, HitlResolution::ApproveOnce));
                 }
                 events_cb.lock().expect("events").push(ev);
             },
@@ -1613,6 +1762,7 @@ mod tests {
         .unwrap();
 
         assert_eq!(res.trace_id, "agent-trace-1");
+        assert_eq!(res.run_id, prompt_run.id());
         assert!(!res.completed_nodes.is_empty());
         let recorded = events.lock().expect("events");
         assert!(recorded
@@ -1624,5 +1774,9 @@ mod tests {
         assert!(recorded
             .iter()
             .any(|e| matches!(e, AgentStreamEvent::Completed { .. })));
+        assert!(
+            !hitl.has_pending(),
+            "every settled card of the prompt run must be released"
+        );
     }
 }
