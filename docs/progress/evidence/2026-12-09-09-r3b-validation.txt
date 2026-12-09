@@ -1,0 +1,131 @@
+# node 9 · SPEC-009-R3b full validation (2026-12-09 UTC)
+branch codex/compat-gaps · base commit e23647d + node 9 working tree
+ M crates/aitools-cli/src/lib.rs
+ M crates/aitools-cli/src/mcp.rs
+ M docs/design/agent-native-execution-issues/05-protocol-boundary.md
+ M docs/design/agent-native-execution-roadmap.md
+ M docs/specs/SPEC-009-cli-mcp-skills-and-dsh.md
+?? crates/aitools-cli/tests/mcp_protocol.rs
+?? docs/progress/2026-12-09-09-r3b-stdio-framing.md
+?? docs/progress/evidence/2026-12-09-09-r3b-framing-red.txt
+?? docs/progress/evidence/2026-12-09-09-r3b-green.txt
+?? docs/progress/evidence/2026-12-09-09-r3b-mutations.txt
+?? docs/progress/evidence/2026-12-09-09-rmcp-dependency-survey.txt
+ crates/aitools-cli/src/lib.rs |   5 +-
+ crates/aitools-cli/src/mcp.rs | 636 +++++++++++++++++++++++++++++++++++++++---
+ 2 files changed, 603 insertions(+), 38 deletions(-)
+
+## Rust gates
+fmt_exit=0
+clippy_exit=0
+clippy_manifest_warning_lines=5
+doc_exit=0
+doc_unresolved_or_error_lines=0
+workspace_test_exit=0
+result_summaries=57
+passed=525 failed=0 ignored=0
+
+## Node-relevant targets
+cli_test_exit=0
+cli passed=148 failed=0
+r3b_lines_in_cli_log=15
+test spec_009_r3b_frame_size_budgets_are_distinct ... ok
+test spec_009_r3b_duplicate_fields_yield_exactly_one_response ... ok
+test spec_009_r3b_legacy_initialize_negotiates_the_handshake_version ... ok
+test spec_009_r3b_notifications_never_receive_a_response ... ok
+test spec_009_r3b_initialize_is_rejected_in_the_modern_era ... ok
+test spec_009_r3b_ping_returns_an_empty_result_on_both_eras ... ok
+test spec_009_r3b_modern_request_requires_per_meta_fields ... ok
+test spec_009_r3b_server_discover_advertises_versions_and_identity ... ok
+test spec_009_r3b_malformed_json_gets_a_parse_error_and_the_session_continues ... ok
+test spec_009_r3b_truncated_final_frame_reports_once_then_stops ... ok
+test spec_009_r3b_unsupported_modern_version_returns_the_supported_list ... ok
+test spec_009_r3b_envelope_violations_return_invalid_request ... ok
+test spec_009_r3b_stdout_holds_only_complete_protocol_frames ... ok
+test spec_009_r3b_oversized_frame_is_dropped_and_the_next_request_still_works ... ok
+test spec_009_r3b_real_subprocess_survives_oversized_and_malformed_input ... ok
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.41s
+test spec_009_r3a_caller_cannot_self_approve ... ok
+test spec_009_r3a_unimplemented_tools_never_report_success ... ok
+test spec_009_r3a_catalog_and_execution_match ... ok
+test spec_009_r3a_validates_arguments_and_limits ... ok
+test spec_009_r3a_stdio_executes_real_offline_tools ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s
+
+## Harness replay (literal per-file loop)
+  ok   tests/traces/agent_hitl.ztrace
+  ok   tests/traces/builtin_ecosystem.ztrace
+  ok   tests/traces/legacy_sync.ztrace
+  ok   tests/traces/sdk_telemetry.ztrace
+  ok   tests/traces/wake_context.ztrace
+  ok   tests/traces/wasm_devtools.ztrace
+replay_ok=6 replay_fail=0
+
+## Plugin audit (literal per-directory loop)
+  ok   plugins/builtin/clipboard-history
+  ok   plugins/builtin/dev-docs-reference
+  ok   plugins/builtin/json-codec
+  ok   plugins/builtin/snipaste-legacy
+  ok   plugins/builtin/terminal-launchpad
+  ok   plugins/builtin/timestamp-calc
+  ok   plugins/builtin/todo-legacy
+  ok   plugins/builtin/translation
+  ok   examples/plugins/aitools-plugin-devtools
+  ok   examples/plugins/aitools-plugin-smart-clip
+  ok   examples/plugins/legacy-color-sample
+audit_ok=11 audit_fail=0
+
+## Renderer
+renderer_exit=0
+ℹ tests 80
+ℹ suites 0
+ℹ pass 80
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+svelte_check_exit=0
+svelte-check found 0 errors and 0 warnings
+build_exit=0
+dist/assets/index-CLSNxF_3.js    176.97 kB │ gzip: 58.14 kB
+✓ built in 794ms
+sdk_typecheck_exit=0
+sdk_typecheck_output_bytes=     103
+
+## Core bench
+bench_exit=0
+warning: unused workspace dependency `enigo`
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+warning: unused workspace dependency `xcap`
+warning: unused field `version` in `workspace.package`
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+1200-feature search: P50=954us, P99=1400us (budget: <= 5000us)
+LMDB get_doc:        P50=0us, P99=1us (SPEC-000 P50 <= 300us, P99 <= 5000us)
+
+## Post-log re-verification of the same tree (run again after the two evidence corrections)
+$ cargo test --offline --no-fail-fast -p aitools-cli --all-features
+exit 0 · 18 test-targets · 148 passed / 0 failed / 0 ignored · lib 32 passed
+$ cargo test --offline -p aitools-cli --lib | grep mcp::tests
+test mcp::tests::spec_009_r3b_an_unwritable_stdout_ends_the_session_with_an_error ... ok
+test mcp::tests::spec_009_r3b_protocol_errors_never_adopt_a_reserved_legacy_code ... ok
+test mcp::tests::spec_009_r3b_replaces_an_oversized_response_frame_with_a_bounded_error ... ok
+
+$ shasum -a 256 crates/aitools-cli/src/mcp.rs crates/aitools-cli/src/lib.rs crates/aitools-cli/tests/mcp_protocol.rs
+26d0480edb4af96b1103eacd74ad94ddd7f3f9c0b21466079a021717a23a5db2  crates/aitools-cli/src/mcp.rs
+7685c0cd5254453570f5d33e732fbfb9fc610c5115473e5e3892703ef078c725  crates/aitools-cli/src/lib.rs
+a6c8d54ce3554fd6626d7c865bfd02f2019b0777152e55c8dba9c1810c2a6a0f  crates/aitools-cli/tests/mcp_protocol.rs
+The mcp.rs hash equals the pre-mutation and post-mutation hash in 2026-12-09-09-r3b-mutations.txt,
+so the gate ran on the byte-identical final tree.
+
+## Manual stdio smoke against the debug binary (outside the test harness, same tree)
+$ stat -f "%Sm %N" crates/aitools-cli/src/mcp.rs target/debug/aitools
+2026-12-09 03:56:43 crates/aitools-cli/src/mcp.rs
+2026-12-09 03:57:44 target/debug/aitools   ← binary is newer than the final source bytes, so the smoke ran on this tree
+$ aitools mcp serve --transport stdio < /tmp/smoke.in > /tmp/smoke.out 2>/tmp/smoke.err
+exit=0 · stderr 0 bytes · stdout 5 single-line frames, in order:
+  1  id=1  result  (ping -> {})
+  2  id=null error -32700 reason=invalid_json      (the "{oops" line)
+  3  id=null error -32700 reason=frame_too_large   (a 1,100,000-byte line, cap 1 MiB)
+  4  id=2  result  (modern server/discover under 2026-07-28 _meta)
+  5  id=3  result  (legacy initialize negotiated 2025-11-25)
+Input was 5 lines; frames 2 and 3 are the two recoveries, and the session served requests 4
+and 5 after them, which is the clause's "a bad frame MUST NOT end the session" on a real process.

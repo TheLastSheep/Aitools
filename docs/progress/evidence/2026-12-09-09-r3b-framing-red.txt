@@ -1,0 +1,163 @@
+SPEC-009-R3b behavioural RED — new protocol contract against the pre-R3b runtime
+date: 2026-12-09
+command: cargo test --offline -p aitools-cli --test mcp_protocol
+tree: node-8 commit e23647d plus the SPEC-009-R3b clause and crates/aitools-cli/tests/mcp_protocol.rs;
+      crates/aitools-cli/src/mcp.rs unchanged from node 8 (only the R3a handler and the naive reader seam).
+result: exit 101 — test result: FAILED. 2 passed; 13 failed; 0 ignored; 0 measured; 0 filtered out
+fidelity note: this is the raw capture with payload lines longer than 300 bytes truncated at 160 bytes and
+      annotated with their true length; every verdict, panic message and assertion diff is byte-verbatim.
+untrimmed sha256 of the original capture: dc3b028519585b393eeb59b2b7e89fcf684dc9e77abefa2a1ddd9eab9da47e41
+
+warning: unused workspace dependency `enigo`
+  --> Cargo.toml:37:1
+   |
+37 | enigo = "0.3"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `enigo`
+warning: unused workspace dependency `xcap`
+  --> Cargo.toml:36:1
+   |
+36 | xcap = "0.3"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `xcap`
+warning: unused field `version` in `workspace.package`
+  --> Cargo.toml:18:1
+   |
+18 | version = "1.0.0"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.version`
+warning: workspace (manifest) generated 3 warnings
+warning: value assigned to `status` is never read
+   --> crates/aitools-cli/tests/mcp_protocol.rs:626:22
+    |
+626 |     let mut status = None;
+    |                      ^^^^ this value is reassigned later and never used
+...
+629 |             status = Some(exit);
+    |             ------------------- `status` is overwritten here before the previous value is read
+    |
+    = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: `aitools-cli` (test "mcp_protocol") generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.17s
+     Running tests/mcp_protocol.rs (target/debug/build/aitools-cli/8a5ecd78f8ea7330/out/mcp_protocol-8a5ecd78f8ea7330)
+
+running 15 tests
+test spec_009_r3b_frame_size_budgets_are_distinct ... ok
+test spec_009_r3b_envelope_violations_return_invalid_request ... FAILED
+test spec_009_r3b_malformed_json_gets_a_parse_error_and_the_session_continues ... FAILED
+test spec_009_r3b_initialize_is_rejected_in_the_modern_era ... FAILED
+test spec_009_r3b_notifications_never_receive_a_response ... ok
+test spec_009_r3b_modern_request_requires_per_meta_fields ... FAILED
+test spec_009_r3b_legacy_initialize_negotiates_the_handshake_version ... FAILED
+test spec_009_r3b_duplicate_fields_yield_exactly_one_response ... FAILED
+test spec_009_r3b_ping_returns_an_empty_result_on_both_eras ... FAILED
+test spec_009_r3b_server_discover_advertises_versions_and_identity ... FAILED
+test spec_009_r3b_truncated_final_frame_reports_once_then_stops ... FAILED
+test spec_009_r3b_unsupported_modern_version_returns_the_supported_list ... FAILED
+test spec_009_r3b_stdout_holds_only_complete_protocol_frames ... FAILED
+test spec_009_r3b_oversized_frame_is_dropped_and_the_next_request_still_works ... FAILED
+test spec_009_r3b_real_subprocess_survives_oversized_and_malformed_input ... FAILED
+
+failures:
+
+---- spec_009_r3b_envelope_violations_return_invalid_request stdout ----
+
+thread 'spec_009_r3b_envelope_violations_return_invalid_request' (10054946) panicked at crates/aitools-cli/tests/mcp_protocol.rs:223:9:
+assertion `left == right` failed: {"id":1,"method":"ping"} -> {"error":{"code":-32601,"message":"Method not found: ping"},"id":1,"jsonrpc":"2.0"}
+  left: -32601
+ right: -32600
+
+---- spec_009_r3b_malformed_json_gets_a_parse_error_and_the_session_continues stdout ----
+
+thread 'spec_009_r3b_malformed_json_gets_a_parse_error_and_the_session_continues' (10054950) panicked at crates/aitools-cli/tests/mcp_protocol.rs:179:13:
+a malformed frame must not remove the service: Json(Error("expected ident", line: 1, column: 2))
+
+---- spec_009_r3b_initialize_is_rejected_in_the_modern_era stdout ----
+
+thread 'spec_009_r3b_initialize_is_rejected_in_the_modern_era' (10054948) panicked at crates/aitools-cli/tests/mcp_protocol.rs:84:28:
+frame carries no numeric error code: {"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{}},"protocolVersion":"2025-11-25","serverInfo":{"name":"aitools","version":"1.0.0"}}}
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+---- spec_009_r3b_modern_request_requires_per_meta_fields stdout ----
+
+thread 'spec_009_r3b_modern_request_requires_per_meta_fields' (10054951) panicked at crates/aitools-cli/tests/mcp_protocol.rs:84:28:
+frame carries no numeric error code: {"id":1,"jsonrpc":"2.0","result":{"tools":[{"description":"text.base64_decode","inputSchema":{"additionalProperties":false, … [payload elided: line was 642 bytes]
+
+---- spec_009_r3b_legacy_initialize_negotiates_the_handshake_version stdout ----
+
+thread 'spec_009_r3b_legacy_initialize_negotiates_the_handshake_version' (10054949) panicked at crates/aitools-cli/tests/mcp_protocol.rs:84:28:
+frame carries no numeric error code: {"id":1,"jsonrpc":"2.0","result":{"capabilities":{"tools":{}},"protocolVersion":"2025-11-25","serverInfo":{"name":"aitools","version":"1.0.0"}}}
+
+---- spec_009_r3b_duplicate_fields_yield_exactly_one_response stdout ----
+
+thread 'spec_009_r3b_duplicate_fields_yield_exactly_one_response' (10054945) panicked at crates/aitools-cli/tests/mcp_protocol.rs:241:5:
+assertion `left == right` failed
+  left: Null
+ right: Object {}
+
+---- spec_009_r3b_ping_returns_an_empty_result_on_both_eras stdout ----
+
+thread 'spec_009_r3b_ping_returns_an_empty_result_on_both_eras' (10054954) panicked at crates/aitools-cli/tests/mcp_protocol.rs:520:5:
+assertion `left == right` failed: {"error":{"code":-32601,"message":"Method not found: ping"},"id":1,"jsonrpc":"2.0"}
+  left: Null
+ right: Object {}
+
+---- spec_009_r3b_server_discover_advertises_versions_and_identity stdout ----
+
+thread 'spec_009_r3b_server_discover_advertises_versions_and_identity' (10054956) panicked at crates/aitools-cli/tests/mcp_protocol.rs:401:5:
+assertion `left == right` failed: {"error":{"code":-32601,"message":"Method not found: server/discover"},"id":1,"jsonrpc":"2.0"}
+  left: Null
+ right: "complete"
+
+---- spec_009_r3b_truncated_final_frame_reports_once_then_stops stdout ----
+
+thread 'spec_009_r3b_truncated_final_frame_reports_once_then_stops' (10054959) panicked at crates/aitools-cli/tests/mcp_protocol.rs:164:5:
+assertion `left == right` failed
+  left: -32601
+ right: -32700
+
+---- spec_009_r3b_unsupported_modern_version_returns_the_supported_list stdout ----
+
+thread 'spec_009_r3b_unsupported_modern_version_returns_the_supported_list' (10054960) panicked at crates/aitools-cli/tests/mcp_protocol.rs:84:28:
+frame carries no numeric error code: {"id":1,"jsonrpc":"2.0","result":{"tools":[{"description":"text.base64_decode","inputSchema":{"additionalProperties":false, … [payload elided: line was 642 bytes]
+
+---- spec_009_r3b_stdout_holds_only_complete_protocol_frames stdout ----
+
+thread 'spec_009_r3b_stdout_holds_only_complete_protocol_frames' (10054957) panicked at crates/aitools-cli/tests/mcp_protocol.rs:552:46:
+the session survives every bad frame: Json(Error("key must be a string", line: 1, column: 2))
+
+---- spec_009_r3b_oversized_frame_is_dropped_and_the_next_request_still_works stdout ----
+
+thread 'spec_009_r3b_oversized_frame_is_dropped_and_the_next_request_still_works' (10054953) panicked at crates/aitools-cli/tests/mcp_protocol.rs:118:18:
+expected an oversized verdict, got Ok(Frame("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx … [payload elided: line was 1052721 bytes]
+
+---- spec_009_r3b_real_subprocess_survives_oversized_and_malformed_input stdout ----
+
+thread 'spec_009_r3b_real_subprocess_survives_oversized_and_malformed_input' (10054955) panicked at crates/aitools-cli/tests/mcp_protocol.rs:604:41:
+called `Result::unwrap()` on an `Err` value: Os { code: 32, kind: BrokenPipe, message: "Broken pipe" }
+
+
+failures:
+    spec_009_r3b_duplicate_fields_yield_exactly_one_response
+    spec_009_r3b_envelope_violations_return_invalid_request
+    spec_009_r3b_initialize_is_rejected_in_the_modern_era
+    spec_009_r3b_legacy_initialize_negotiates_the_handshake_version
+    spec_009_r3b_malformed_json_gets_a_parse_error_and_the_session_continues
+    spec_009_r3b_modern_request_requires_per_meta_fields
+    spec_009_r3b_oversized_frame_is_dropped_and_the_next_request_still_works
+    spec_009_r3b_ping_returns_an_empty_result_on_both_eras
+    spec_009_r3b_real_subprocess_survives_oversized_and_malformed_input
+    spec_009_r3b_server_discover_advertises_versions_and_identity
+    spec_009_r3b_stdout_holds_only_complete_protocol_frames
+    spec_009_r3b_truncated_final_frame_reports_once_then_stops
+    spec_009_r3b_unsupported_modern_version_returns_the_supported_list
+
+test result: FAILED. 2 passed; 13 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s
+
+error: test failed, to rerun pass `-p aitools-cli --test mcp_protocol`

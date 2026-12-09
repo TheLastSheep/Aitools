@@ -1,0 +1,48 @@
+# node 9 · SPEC-009-R3b bounded stdio framing — GREEN record (2026-12-09 UTC)
+
+Captured before the third in-module guard was added, so the bytes of crates/aitools-cli/src/mcp.rs in this run
+differ from the final sha256 recorded in 2026-12-09-09-r3b-mutations.txt (26d0480e...). src/mcp.rs is the only
+runtime file the node changes.
+The final-tree counts are 148 CLI tests / 32 lib tests, recorded in
+docs/progress/evidence/2026-12-09-09-r3b-validation.txt.
+
+$ cargo test --offline -p aitools-cli --all-features
+exit 0 · 18 test-targets · 147 passed / 0 failed / 0 ignored (node 8 baseline was 130; final tree 148)
+test result: ok. 31 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.49s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.42s
+test spec_009_r3a_caller_cannot_self_approve ... ok
+test spec_009_r3a_unimplemented_tools_never_report_success ... ok
+test spec_009_r3a_catalog_and_execution_match ... ok
+test spec_009_r3a_stdio_executes_real_offline_tools ... ok
+test spec_009_r3a_validates_arguments_and_limits ... ok
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.03s
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.43s
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.53s
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+$ cargo test --offline -p aitools-cli --lib | grep mcp::tests
+test mcp::tests::spec_009_r3b_protocol_errors_never_adopt_a_reserved_legacy_code ... ok
+test mcp::tests::spec_009_r3b_replaces_an_oversized_response_frame_with_a_bounded_error ... ok
+(two guards at this point; the final tree adds spec_009_r3b_an_unwritable_stdout_ends_the_session_with_an_error)
+
+$ cargo clippy --offline -p aitools-cli --all-targets --all-features -- -D warnings
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.23s
+
+$ RUSTDOCFLAGS="-D warnings" cargo doc --offline -p aitools-cli --no-deps
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.21s
+(the three pre-existing workspace-manifest warnings about enigo/xcap/package.version are cargo lint output, unchanged by this node)
+
+$ cargo fmt --all -- --check
+exit 0 · no diffs

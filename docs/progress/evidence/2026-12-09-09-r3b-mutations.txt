@@ -1,0 +1,92 @@
+SPEC-009-R3b mutation proof (final tree) — each defect is injected into crates/aitools-cli/src/mcp.rs
+alone, the suite is run, then the pristine bytes are restored and verified with `cmp` plus sha256.
+date: 2026-12-09
+command per mutation: cargo test --offline --no-fail-fast -p aitools-cli --lib --test mcp_protocol --test mcp_execution
+baseline before the matrix: 32 lib + 15 mcp_protocol + 5 mcp_execution, all passing.
+--no-fail-fast is required: without it cargo stops at the first failing target and under-reports kills
+(one earlier pass over M6 reported a single kill for exactly this reason).
+A concurrent second copy of this script once poisoned the pristine snapshot (an M3 `&&` survived the
+restore); it was caught because the M3 anchor no longer matched, and the matrix above was re-run
+sequentially on a verified snapshot. That incident is recorded rather than dropped.
+raw capture follows; lines over 300 bytes are elided with their true length noted.
+
+# SPEC-009-R3b mutation runs on the final tree; mcp.rs sha256 before = 26d0480edb4af96b1103eacd74ad94ddd7f3f9c0b21466079a021717a23a5db2
+# every run: cargo test --offline --no-fail-fast -p aitools-cli --lib --test mcp_protocol --test mcp_execution
+
+=== M1 cap ignored when the delimiter lands in the crossing chunk
+    restore byte-identical: True    build: ok
+    exit: 101
+    killed 2:
+      spec_009_r3b_oversized_frame_is_dropped_and_the_next_request_still_works
+      spec_009_r3b_real_subprocess_survives_oversized_and_malformed_input
+    test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s | test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s | test result: FAILED. 13 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+=== M2 response frame guard removed
+    restore byte-identical: True    build: ok
+    exit: 101
+    killed 1:
+      mcp::tests::spec_009_r3b_replaces_an_oversized_response_frame_with_a_bounded_error
+    test result: FAILED. 31 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s | test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s | test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+=== M3 modern era requires both _meta keys
+    restore byte-identical: True    build: ok
+    exit: 101
+    killed 1:
+      spec_009_r3b_modern_request_requires_per_meta_fields
+    test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s | test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s | test result: FAILED. 14 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+=== M4 legacy initialize required members unchecked
+    restore byte-identical: True    build: ok
+    exit: 101
+    killed 1:
+      spec_009_r3b_legacy_initialize_negotiates_the_handshake_version
+    test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s | test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s | test result: FAILED. 14 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+=== M5 discover cacheScope flipped to private
+    restore byte-identical: True    build: ok
+    exit: 101
+    killed 1:
+      spec_009_r3b_server_discover_advertises_versions_and_identity
+    test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s | test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s | test result: FAILED. 14 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+=== M6 unsupported version uses a reserved legacy code
+    restore byte-identical: True    build: ok
+    exit: 101
+    killed 2:
+      mcp::tests::spec_009_r3b_protocol_errors_never_adopt_a_reserved_legacy_code
+      spec_009_r3b_unsupported_modern_version_returns_the_supported_list
+    test result: FAILED. 31 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s | test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s | test result: FAILED. 14 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+=== M7 notifications answered like requests
+    restore byte-identical: True    build: ok
+    exit: 101
+    killed 4:
+      spec_009_r3a_stdio_executes_real_offline_tools
+      spec_009_r3b_notifications_never_receive_a_response
+      spec_009_r3b_real_subprocess_survives_oversized_and_malformed_input
+      spec_009_r3b_stdout_holds_only_complete_protocol_frames
+    test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.22s | test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.36s | test result: FAILED. 12 passed; 3 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+=== M8 batch array silently dropped instead of -32600
+    restore byte-identical: True    build: ok
+    exit: 101
+    killed 1:
+      spec_009_r3b_envelope_violations_return_invalid_request
+    test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s | test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.37s | test result: FAILED. 14 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+=== M9 a failed stdout write is swallowed as recoverable
+    restore byte-identical: True    build: ok
+    exit: 101
+    killed 1:
+      mcp::tests::spec_009_r3b_an_unwritable_stdout_ends_the_session_with_an_error
+    test result: FAILED. 31 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.23s | test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.35s | test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+
+=== M10 undecodable bytes lossily repaired instead of invalid_utf8
+    restore byte-identical: True    build: ok
+    exit: 101
+    killed 1:
+      spec_009_r3b_malformed_json_gets_a_parse_error_and_the_session_continues
+    test result: ok. 32 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.24s | test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.38s | test result: FAILED. 14 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+
+# mcp.rs sha256 after all mutations = 26d0480edb4af96b1103eacd74ad94ddd7f3f9c0b21466079a021717a23a5db2
+# equal to before: True

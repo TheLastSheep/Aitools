@@ -20,7 +20,10 @@ mod mcp;
 pub mod offline_migration;
 pub mod relay_serve;
 
-pub use mcp::{handle_mcp_request, serve_mcp_stdio};
+pub use mcp::{
+    handle_mcp_request, read_bounded_frame, serve_mcp_frames, serve_mcp_stdio, FrameRead,
+    MAX_FRAME_BYTES, MAX_INPUT_BYTES, MAX_OUTPUT_BYTES, SUPPORTED_PROTOCOL_VERSIONS,
+};
 
 const MAX_PLUGIN_BUNDLE_BYTES: u64 = 10 * 1024 * 1024; // 10 MB
 
