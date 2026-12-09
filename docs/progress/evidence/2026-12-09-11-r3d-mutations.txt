@@ -1,0 +1,89 @@
+SPEC-009-R3d mutation matrix — non-vacuity proof for the transport-refusal tests — 2026-12-09
+repo /Users/harris/Desktop/aitools · branch codex/compat-gaps · baseline commit 6589692
+subject: crates/aitools-cli/src/main.rs (pristine sha256 ea60d478…, restored byte-identically after each case)
+command per case: cargo test --offline --no-fail-fast -p aitools-cli --test cli_transport_refusal
+
+Method, and why each column matters:
+  - strictly sequential; no second copy of the matrix was ever allowed to overlap
+  - each mutation is a unique-anchor replacement, and the script aborts if the anchor count != 1,
+    so a stale anchor cannot silently produce a "no mutation landed, tests still green" run
+  - after each replacement the script re-reads the file to confirm the mutated bytes landed, then runs
+    the suite, then restores the pristine bytes and compares sha256
+  - --no-fail-fast is required: without it cargo stops at the first failing target and under-reports kills
+
+Six mutations were chosen because each maps to one clause of SPEC-009-R3d. Two further candidate mutations
+were rejected before running them, and that rejection is part of the evidence:
+  - changing serve_mcp_stdio() itself: out of scope for R3d and already covered by node 9/10 mutations
+  - reordering the #[arg] attributes (long/default_value/value_parser): a formatting-only change with no
+    observable behaviour, so asserting on it would manufacture a test that fails on refactors
+
+# node 11 · SPEC-009-R3d mutation matrix (run 2026-12-09T12:40:27Z)
+# main.rs sha256 before = ea60d47823425ba530b496965b29b0b1d162d4bd147e2ea3c99f2236db733510
+# command: cargo test --offline --no-fail-fast -p aitools-cli --test cli_transport_refusal
+# sequential only; each entry restores the pristine bytes and re-hashes the file
+
+=== W1 value_parser dropped (transport is a free-form string again)
+    mutation landed: True    restore byte-identical: True
+    exit: 101
+    killed 4:
+      spec_009_r3d_every_non_stdio_name_is_refused
+      spec_009_r3d_help_documents_the_only_supported_transport
+      spec_009_r3d_http_transport_refusal_names_the_value_option_and_supported_set
+      spec_009_r3d_refusal_writes_no_frames_and_starts_no_session
+    FAILED 2p/4f
+
+=== W2 accepted set widened to include http
+    mutation landed: True    restore byte-identical: True
+    exit: 101
+    killed 2:
+      spec_009_r3d_http_transport_refusal_names_the_value_option_and_supported_set
+      spec_009_r3d_refusal_writes_no_frames_and_starts_no_session
+    FAILED 4p/2f
+
+=== W3 default_value dropped (flag becomes required)
+    mutation landed: True    restore byte-identical: True
+    exit: 101
+    killed 1:
+      spec_009_r3d_omitted_flag_defaults_to_stdio
+    FAILED 5p/1f
+
+=== W4 help text stops naming the missing http transport
+    mutation landed: True    restore byte-identical: True
+    exit: 101
+    killed 1:
+      spec_009_r3d_help_documents_the_only_supported_transport
+    FAILED 5p/1f
+
+=== W5 subcommand doc comment removed (mcp --help lists a bare serve)
+    mutation landed: True    restore byte-identical: True
+    exit: 101
+    killed 1:
+      spec_009_r3d_help_documents_the_only_supported_transport
+    FAILED 5p/1f
+
+=== W6 possible values hidden from help and errors
+    mutation landed: True    restore byte-identical: True
+    exit: 101
+    killed 1:
+      spec_009_r3d_help_documents_the_only_supported_transport
+    FAILED 5p/1f
+
+# main.rs sha256 after all mutations = ea60d47823425ba530b496965b29b0b1d162d4bd147e2ea3c99f2236db733510
+# equal to before: True
+# git status --short for the target after the matrix: 'M crates/aitools-cli/src/main.rs'
+
+## Mapping
+
+| # | Mutation | R3d clause it would break | Killed |
+| W1 | drop `value_parser`, so `--transport` accepts any string | refusal happens in the parser | 4 |
+| W2 | widen the accepted set to `["stdio","http"]` | `stdio` is the only accepted value; no HTTP is claimed | 2 |
+| W3 | drop `default_value = "stdio"` | omitted flag still means stdio | 1 |
+| W4 | remove "http is roadmap" from the help text | help documents the missing transport | 1 |
+| W5 | delete the `Serve` variant doc comment | `mcp --help` describes the subcommand | 1 |
+| W6 | `hide_possible_values = true` | the accepted set is learnable before guessing | 1 |
+
+W1 is the mutation that matters most: it reproduces the pre-node-11 implementation exactly (free-form string,
+runtime branch, exit 1, Debug-quoted error), and four of the six tests die on it. W2 is the mirror image —
+advertising `http` in the parser without implementing it is the specific dishonesty R3d exists to prevent, and
+two tests catch it. W3–W6 each kill exactly one test, which is the expected shape for help-text assertions: they
+are cheap guards, and the matrix records that they are not load-bearing for the exit-code contract.

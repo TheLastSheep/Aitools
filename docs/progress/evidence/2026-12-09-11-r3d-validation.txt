@@ -1,0 +1,158 @@
+SPEC-009-R3d final-tree full gate — 2026-12-09
+repo /Users/harris/Desktop/aitools · branch codex/compat-gaps · baseline commit 6589692 (node 10)
+this run supersedes the earlier node-11 gate capture, which was taken before `cargo fmt --all` and therefore
+reported fmt_exit=1 on the new test file. Everything below was re-run on the formatted tree, i.e. the exact
+bytes that are committed.
+
+Two process findings are recorded here rather than hidden:
+  1. fmt ordering. The first gate run found the untracked test file unformatted. Fixed with `cargo fmt --all`,
+     then every Rust reading was re-taken; the numbers below are the post-format ones.
+  2. a false green inherited from the node-10 gate script. `pnpm --filter @aitools/renderer-svelte test`
+     exits 0 with **0 bytes of output** because packages/renderer-svelte/package.json defines only
+     dev / build / check — there is no `test` script, so pnpm resolves it to a no-op. That reading proves
+     nothing. The real renderer gate is `node --test tests/*.test.ts` inside packages/renderer-svelte, and it
+     is what is reported below (80 tests). The script also runs the false command on purpose, immediately
+     before the real one, so the two are visible side by side:
+       pnpm_test_exit=0 pnpm_test_output_bytes=0 test_summary_lines=0
+       renderer_node_test_exit=0  tests 80  pass 80  fail 0
+
+# node 11 · SPEC-009-R3d final-tree validation (2026-12-09 04:46:53 PST)
+branch codex/compat-gaps · baseline commit 6589692
+working tree:
+ M crates/aitools-cli/src/main.rs
+ M docs/specs/SPEC-009-cli-mcp-skills-and-dsh.md
+?? crates/aitools-cli/tests/cli_transport_refusal.rs
+
+## Rust gates (post cargo fmt --all)
+fmt_exit=0
+clippy_exit=0
+clippy_warning_lines=6
+  warning: unused workspace dependency `enigo`
+  warning: unused workspace dependency `xcap`
+  warning: unused field `version` in `workspace.package`
+  warning: workspace (manifest) generated 3 warnings
+doc_exit=0
+doc_unresolved_or_error_lines=0
+workspace_test_exit=0
+result_summaries=59
+passed=536 failed=0 ignored=0
+
+## Node-relevant targets
+cli_test_exit=0
+cli passed=159 failed=0
+r3d_lines_in_cli_log=6
+  test spec_009_r3d_http_transport_refusal_names_the_value_option_and_supported_set ... ok
+  test spec_009_r3d_help_documents_the_only_supported_transport ... ok
+  test spec_009_r3d_refusal_writes_no_frames_and_starts_no_session ... ok
+  test spec_009_r3d_omitted_flag_defaults_to_stdio ... ok
+  test spec_009_r3d_stdio_still_serves_a_discover_frame ... ok
+  test spec_009_r3d_every_non_stdio_name_is_refused ... ok
+
+## Renderer
+# false-green demonstration: this is what the node-10 gate script ran
+pnpm_test_exit=0 pnpm_test_output_bytes=0
+  test_summary_lines=0
+renderer_node_test_exit=0
+  ℹ tests 80
+  ℹ suites 0
+  ℹ pass 80
+  ℹ fail 0
+  ℹ cancelled 0
+  ℹ skipped 0
+  ℹ todo 0
+  ℹ duration_ms 2165.358125
+svelte_check_exit=0
+  svelte-check found 0 errors and 0 warnings
+build_exit=0
+  ✓ built in 806ms
+sdk_typecheck_exit=0 sdk_typecheck_output_bytes=0
+
+## Core bench
+bench_exit=0
+  1200-feature search: P50=988us, P99=1431us (budget: <= 5000us)
+  LMDB get_doc:        P50=0us, P99=1us (SPEC-000 P50 <= 300us, P99 <= 5000us)
+
+## Harness replay and plugin audit (literal per-target loops)
+  ok   tests/traces/agent_hitl.ztrace
+  ok   tests/traces/builtin_ecosystem.ztrace
+  ok   tests/traces/legacy_sync.ztrace
+  ok   tests/traces/sdk_telemetry.ztrace
+  ok   tests/traces/wake_context.ztrace
+  ok   tests/traces/wasm_devtools.ztrace
+replay_ok=6 replay_fail=0
+  ok   plugins/builtin/clipboard-history
+  ok   plugins/builtin/dev-docs-reference
+  ok   plugins/builtin/json-codec
+  ok   plugins/builtin/snipaste-legacy
+  ok   plugins/builtin/terminal-launchpad
+  ok   plugins/builtin/timestamp-calc
+  ok   plugins/builtin/todo-legacy
+  ok   plugins/builtin/translation
+  ok   examples/plugins/aitools-plugin-devtools
+  ok   examples/plugins/aitools-plugin-smart-clip
+  ok   examples/plugins/legacy-color-sample
+audit_ok=11 audit_fail=0
+
+## Provenance and hygiene
+diff_check_exit=0
+  ea60d47823425ba530b496965b29b0b1d162d4bd147e2ea3c99f2236db733510  crates/aitools-cli/src/main.rs
+  602ead01b8c2f5137e9bd2e5236c82b3abfab7c7016575f00e32587088570121  crates/aitools-cli/tests/cli_transport_refusal.rs
+  26d0480edb4af96b1103eacd74ad94ddd7f3f9c0b21466079a021717a23a5db2  crates/aitools-cli/src/mcp.rs
+  7685c0cd5254453570f5d33e732fbfb9fc610c5115473e5e3892703ef078c725  crates/aitools-cli/src/lib.rs
+  a6c8d54ce3554fd6626d7c865bfd02f2019b0777152e55c8dba9c1810c2a6a0f  crates/aitools-cli/tests/mcp_protocol.rs
+  ba2e0a17406bd50c0ec067a3bf1afec000320215487d89ed027ee5ae9ae9a9ac  crates/aitools-cli/tests/mcp_client_conformance.rs
+  453d791c3eb4481be5be34695d37c11022f88c30f040ceb78e96dbe53556789e  docs/specs/SPEC-009-cli-mcp-skills-and-dsh.md
+  c9be6b00b976d1f9d89cd47cb14076bfde4e6918b3e52b0b5622c293ee0d45ec  docs/verification/mcp-external-agent-acceptance.md
+HEAD_mcp_rs=26d0480edb4af96b  worktree_mcp_rs=26d0480edb4af96b
+tag_count=2  tags=v1.0.0 v1.0.0-rc.1 
+binary:
+  2026-12-09 04:47:38 target/debug/aitools
+
+## Final-state provenance (appended after the documentation edits that followed the gate run)
+
+The gate block above was captured while only main.rs, the spec and the new test file were modified.
+After it finished, five more Markdown files were edited (checklist E6 + §5 correction 6, spec §5 record
+and version bump, README, docs index, progress index, roadmap, tickets 04/06). No Rust or TypeScript file
+changed after the gate, so every Rust/renderer reading above still describes the committed tree; what
+follows is the byte-level state at commit time.
+
+git status --short:
+   M README.md
+   M crates/aitools-cli/src/main.rs
+   M docs/README.md
+   M docs/design/agent-native-execution-issues/04-execution-receipt.md
+   M docs/design/agent-native-execution-issues/05-protocol-boundary.md
+   M docs/design/agent-native-execution-issues/06-progressive-discovery.md
+   M docs/design/agent-native-execution-roadmap.md
+   M docs/progress/README.md
+   M docs/specs/SPEC-009-cli-mcp-skills-and-dsh.md
+   M docs/verification/mcp-external-agent-acceptance.md
+  ?? crates/aitools-cli/tests/cli_transport_refusal.rs
+  ?? docs/progress/2026-12-09-11-r3d-transport-refusal.md
+  ?? docs/progress/evidence/2026-12-09-11-r3d-green.txt
+  ?? docs/progress/evidence/2026-12-09-11-r3d-mutations.txt
+  ?? docs/progress/evidence/2026-12-09-11-r3d-red.txt
+  ?? docs/progress/evidence/2026-12-09-11-r3d-validation.txt
+
+final hashes (sha256):
+  ea60d47823425ba530b496965b29b0b1d162d4bd147e2ea3c99f2236db733510  crates/aitools-cli/src/main.rs
+  602ead01b8c2f5137e9bd2e5236c82b3abfab7c7016575f00e32587088570121  crates/aitools-cli/tests/cli_transport_refusal.rs
+  26d0480edb4af96b1103eacd74ad94ddd7f3f9c0b21466079a021717a23a5db2  crates/aitools-cli/src/mcp.rs
+  5fed1a30c20e38a3d73689e2d6028add9d926ae22a9a1f1bad74198e2c25874e  docs/specs/SPEC-009-cli-mcp-skills-and-dsh.md
+  c9be6b00b976d1f9d89cd47cb14076bfde4e6918b3e52b0b5622c293ee0d45ec  docs/verification/mcp-external-agent-acceptance.md
+  63012fbd20bf7399e7cdd6b77d683245aa7e3e399a3b8ccd1edc5ae55aecb095  docs/progress/2026-12-09-11-r3d-transport-refusal.md
+  d327549ecfcaf81be158cb3851d6250c615cc1552a36640e5efeb0ee02155c01  docs/progress/README.md
+  ed0c83e01426470835b1fe57300a6129084d49c6ea4d4f71e65dab272e6c4046  docs/README.md
+  a3aa078c6828a733bfb330542a122bc71e62e2ff713649cfc387781c2aad51d5  README.md
+  827459efb9821e2efc1e068ee799033c9e5c0f36013454de74da47a40ec0267f  docs/design/agent-native-execution-roadmap.md
+  870ddca16de7548449affa57c02f5b1ef842000a39a0c2fc4a8dfbc5c69f523b  docs/design/agent-native-execution-issues/04-execution-receipt.md
+  980ebca7d4df80d1a11958e1d84f00b2a964791ceccc2d836ff10e1a47759349  docs/design/agent-native-execution-issues/05-protocol-boundary.md
+  434546bdd65655309e95ba295886f31e0e5467cfa50762bae4247f659660baf9  docs/design/agent-native-execution-issues/06-progressive-discovery.md
+
+fmt_check_exit(final)=0
+diff_check_exit(final)=0
+links_checked=134 broken=0 files=14
+links_exit=0
+tag_count=2  tags=v1.0.0 v1.0.0-rc.1 
+branch=codex/compat-gaps  head=6589692
+upstream=6589692

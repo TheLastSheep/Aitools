@@ -170,8 +170,16 @@ enum LogsCommands {
 
 #[derive(Subcommand)]
 enum McpCommands {
+    /// Serve MCP tools over newline-delimited JSON-RPC frames on stdin/stdout.
     Serve {
-        #[arg(long, default_value = "stdio")]
+        /// Only `stdio` exists in this build; HTTP / Streamable HTTP is not implemented.
+        #[arg(
+            long,
+            default_value = "stdio",
+            value_parser = clap::builder::PossibleValuesParser::new(["stdio"]),
+            help = "Transport to serve on. Only `stdio` is implemented; `http` is roadmap, \
+                    so any other value is rejected here instead of starting a session."
+        )]
         transport: String,
     },
 }
@@ -309,10 +317,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         },
         Commands::Mcp { action } => match action {
-            McpCommands::Serve { transport } => {
-                if transport != "stdio" {
-                    return Err(format!("unsupported transport '{transport}'; use stdio").into());
-                }
+            // SPEC-009-R3d: `--transport` is validated while parsing, so the only value that
+            // can reach this arm is `stdio`. An unusable name is a usage error (exit 2) with an
+            // empty stdout, never a session that starts and then disappears.
+            McpCommands::Serve { transport: _ } => {
                 serve_mcp_stdio()?;
             }
         },

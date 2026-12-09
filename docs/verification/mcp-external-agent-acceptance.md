@@ -247,7 +247,7 @@ aitools mcp serve --transport stdio
 
 ## 5. 本清单纠正的说法
 
-写清单与复核清单的过程本身发现了五处不能继续留在文档里的说法，处置如下（都是先按事实改判，不是为了让断言成立而放宽）：
+写清单与复核清单的过程本身发现了六处不能继续留在文档里的说法，处置如下（都是先按事实改判，不是为了让断言成立而放宽）：
 
 1. **未列出工具不是 `isError/unsupported_capability`，而是 `-32602`。** 最初按 R3a 的语义把 `file.write` 预期成工具级失败；真实子进程回的是 `-32602 Unknown tool name`。复核 MCP 错误码表后确认实现正确、测试假设错：工具执行失败才是 result，指向不存在工具的调用是协议错误。已改测试预期并在 B9/D2 里把两个分支分清楚。
 2. **裸 `ping` 不属于现代信封。** 曾预期无 `params` 的 `ping` 也带 `_meta.serverInfo`；实测是 `{"id":900,"jsonrpc":"2.0","result":{}}`。era 判定只看 `_meta`，这是 A4 的既有合同，清单按事实记录。
@@ -256,6 +256,8 @@ aitools mcp serve --transport stdio
 4. **"先裸发一帧 `server/discover` 探测版本"是本清单初稿自己的错。** 照这条写接入代码的客户端会拿到 `-32601 unknown_method`，而不是版本列表——因为 era 判定只看 `params._meta`（A4），裸帧属于旧代际。实录文件里保留了这条错误写法的前后对照（A 段第一条 vs E 段第一条），§3 第 1 步与 A1 已改成带 `_meta` 的探测帧。教训与 R3c 条款一致：清单里给客户端的指令本身也要是可复跑的字面帧，否则它会变成一条"看起来对"的新传说。
 
 5. **§2 表格的 B、C 两行原本用了两种计数口径。** B 行把 `B2/B3/B4` 合并计为 1 项、C 行把 `C8b` 单列为 1 项，同一张表里口径不一致（合计行 29/4/9 恰好是对的）。现已统一为"一个编号算一项"（B=8、C=10），并用脚本逐条抽取编号与状态标签复核四组后与表格比对；条目本身的状态标签没有任何变化。
+
+6. **`--transport http` 的旧拒绝方式不足以让接入者看懂（节点 11 复核结论）。** 在此之前 CLI 答的是 `Error: "unsupported transport 'http'; use stdio"`、退出码 1：引号形态像内部故障，`use stdio` 分不清"还没实现"和"你拼错了"，`--help` 里也没有任何可接受集合的提示，而 [SPEC-009-R3](../specs/SPEC-009-cli-mcp-skills-and-dsh.md) 的标题面仍写作 `--transport <stdio|http>`。现已改为解析期拒绝（SPEC-009-R3d），并由 `crates/aitools-cli/tests/cli_transport_refusal.rs` 的 6 个真实子进程用例钉住。**本清单的条目集合没有因此变化**：拒绝发生在任何 JSON-RPC 帧之前，stdout 零字节，不构成一次协议交互，所以它属于 CLI 用法合同而非 §4 的协议项，只更新 E6 的解阻描述与这里的说法记录。
 
 另外记录一次取证失误：第一轮"超长帧"实录用了 1,000,060 字节，而 1 MiB 是 1,048,576 字节，该帧其实合法、服务端正常回答 `ping`；换成真正超限的帧才拿到 `frame_too_large`。这类"标签写错但数字没错"的情况在实录文件里保留说明，不重写成看起来一次就对。
 
@@ -270,7 +272,7 @@ aitools mcp serve --transport stdio
 | E3 | Gemini CLI 实际连接 | 同上 | 同上 |
 | E4 | Cursor 实际连接 | 同上（GUI 应用，需要用户在场操作） | 同上 |
 | E5 | 客户端是否按 `ttlMs` / `cacheScope` 缓存发现结果（A8） | E1–E4 任一完成，并观察两次相邻调用之间是否重复发 `server/discover` | 记录重复探测次数与时间间隔，而不是只记"已连接" |
-| E6 | HTTP / Streamable HTTP 传输 | 单独成票（当前 `--transport http` 只有明确拒绝，见节点 11） | 新清单文件，不并入本 stdio 清单 |
+| E6 | HTTP / Streamable HTTP 传输 | 单独成票。节点 11 只把**拒绝**移到了参数解析期（SPEC-009-R3d）：`--transport http` 现在 exit 2、stdout 零字节、`--help` 里给出 `[possible values: stdio]` 与"`http` is roadmap"；传输本身仍未实现，需要新的实现票 | 新清单文件，不并入本 stdio 清单 |
 
 三项原生验收继续保持 `blocked`，与本清单无关但一并列出，口径与节点 9 相同：
 

@@ -1,0 +1,91 @@
+SPEC-009-R3d red run — the pre-fix CLI surface and the new tests failing against it — 2026-12-09
+repo /Users/harris/Desktop/aitools · branch codex/compat-gaps · baseline commit 6589692 (node 10)
+new test target under observation: crates/aitools-cli/tests/cli_transport_refusal.rs (6 tests, real subprocess)
+subject of the red: crates/aitools-cli/src/main.rs
+
+Method (no simulation, no hand-written transcript):
+  1. `git show HEAD:crates/aitools-cli/src/main.rs` was written over the working file, so the
+     binary built during this run carries exactly the pre-fix runtime-branch refusal.
+  2. `cargo test --offline --no-fail-fast -p aitools-cli --test cli_transport_refusal` ran once.
+  3. The fixed blob was written back and re-hashed; the run is trusted only because the restore
+     is byte-identical (see the last line).
+Only main.rs was touched; no other file in the tree changed during this capture.
+
+## Part A — the surface as it stood at HEAD (same binary, four values + help)
+
+--- $ aitools mcp serve --transport http
+Error: "unsupported transport 'http'; use stdio"
+exit=1
+--- $ aitools mcp serve --transport HTTP
+Error: "unsupported transport 'HTTP'; use stdio"
+exit=1
+--- $ aitools mcp serve --transport sse
+Error: "unsupported transport 'sse'; use stdio"
+exit=1
+--- $ aitools mcp serve --transport 
+Error: "unsupported transport ''; use stdio"
+exit=1
+--- $ aitools mcp serve --transport
+error: a value is required for '--transport <TRANSPORT>' but none was supplied
+
+For more information, try '--help'.
+exit=2
+exit=0
+--- $ aitools mcp serve --help
+Usage: aitools mcp serve [OPTIONS]
+
+Options:
+      --transport <TRANSPORT>  [default: stdio]
+  -h, --help                   Print help
+exit=0
+exit=0
+--- $ aitools mcp --help
+Usage: aitools mcp <COMMAND>
+
+Commands:
+  serve  
+  help   Print this message or the help of the given subcommand(s)
+
+Options:
+  -h, --help  Print help
+exit=0
+
+## Part B — the red test run
+
+# node 11 · SPEC-009-R3d red run against the pre-fix CLI (main.rs as committed at HEAD)
+# captured 2026-12-09T12:45:30Z
+# method: git show HEAD:crates/aitools-cli/src/main.rs -> working file, run the new test
+#   target once, then restore the fixed blob and compare bytes (no other file touched).
+# fixed blob sha256 = ea60d47823425ba530b496965b29b0b1d162d4bd147e2ea3c99f2236db733510
+# HEAD blob sha256  = 4821acdc1ef4662ec3783db2c171f23c3c83658a6265cb21d0b7a0052d0734e4
+# pre-fix blob in place for the run: True
+# cargo test exit = 101
+# test spec_009_r3d_every_non_stdio_name_is_refused ... FAILED
+# test spec_009_r3d_refusal_writes_no_frames_and_starts_no_session ... FAILED
+# test spec_009_r3d_http_transport_refusal_names_the_value_option_and_supported_set ... FAILED
+# test spec_009_r3d_help_documents_the_only_supported_transport ... FAILED
+# test spec_009_r3d_omitted_flag_defaults_to_stdio ... ok
+# test spec_009_r3d_stdio_still_serves_a_discover_frame ... ok
+# thread 'spec_009_r3d_every_non_stdio_name_is_refused' (10429807) panicked at crates/aitools-cli/tests/cli_transport_refusal.rs:178:9:
+# assertion `left == right` failed: value "HTTP" exited Some(1) with stderr "Error: \"unsupported transport 'HTTP'; use stdio\"\n"
+#   left: Some(1)
+# thread 'spec_009_r3d_refusal_writes_no_frames_and_starts_no_session' (10429811) panicked at crates/aitools-cli/tests/cli_transport_refusal.rs:159:5:
+# assertion `left == right` failed: stderr was "Error: \"unsupported transport 'http'; use stdio\"\n"
+#   left: Some(1)
+# thread 'spec_009_r3d_http_transport_refusal_names_the_value_option_and_supported_set' (10429809) panicked at crates/aitools-cli/tests/cli_transport_refusal.rs:120:5:
+# assertion `left == right` failed: stderr was "Error: \"unsupported transport 'http'; use stdio\"\n", stdout was ""
+#   left: Some(1)
+# thread 'spec_009_r3d_help_documents_the_only_supported_transport' (10429808) panicked at crates/aitools-cli/tests/cli_transport_refusal.rs:28:9:
+# expected "possible values" in "Usage: aitools mcp serve [OPTIONS]\n\nOptions:\n      --transport <TRANSPORT>  [default: stdio]\n  -h, --help                   Print help\n"
+# test result: FAILED. 2 passed; 4 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+# restore byte-identical: True
+
+## Part C — reading of the red
+# 4 failed / 2 passed. The two passes are the accept half (spec_009_r3d_stdio_still_serves_a_discover_frame,
+#   spec_009_r3d_omitted_flag_defaults_to_stdio), which is expected: node 11 moves the refusal, it does not
+#   add stdio behaviour. A red that was 6/6 failed would mean the tests also assert something unrelated.
+# Every failure message carries the old surface verbatim, so the改判 target is visible in the log:
+#   exit Some(1) instead of Some(2); stderr 'Error: "unsupported transport ...; use stdio"' (Debug-quoted);
+#   mcp serve --help lacking 'possible values' and never mentioning http.
+# The --help failure text is the clearest one: it prints the actual help block, which shows why the
+#   old help could not teach the accepted set.

@@ -1,0 +1,146 @@
+SPEC-009-R3d green run — tests plus the measured CLI surface on the fixed tree — 2026-12-09
+repo /Users/harris/Desktop/aitools · branch codex/compat-gaps · baseline commit 6589692 (node 10)
+fixed blob: crates/aitools-cli/src/main.rs sha256 = ea60d47823425ba530b496965b29b0b1d162d4bd147e2ea3c99f2236db733510
+test blob:  crates/aitools-cli/tests/cli_transport_refusal.rs sha256 = 602ead01b8c2f5137e9bd2e5236c82b3abfab7c7016575f00e32587088570121
+mcp.rs stays at 26d0480edb4af96b1103eacd74ad94ddd7f3f9c0b21466079a021717a23a5db2 — identical to HEAD, so the
+  protocol handler was not touched to make the transport refusal clearer.
+
+$ cargo test --offline -p aitools-cli --test cli_transport_refusal   (exit 0; the 3 manifest warnings above the
+  test block are the pre-existing unused `enigo`/`xcap`/`workspace.package.version` notes, not rustdoc or lint hits)
+
+running 6 tests
+test spec_009_r3d_refusal_writes_no_frames_and_starts_no_session ... ok
+test spec_009_r3d_help_documents_the_only_supported_transport ... ok
+test spec_009_r3d_http_transport_refusal_names_the_value_option_and_supported_set ... ok
+test spec_009_r3d_omitted_flag_defaults_to_stdio ... ok
+test spec_009_r3d_stdio_still_serves_a_discover_frame ... ok
+test spec_009_r3d_every_non_stdio_name_is_refused ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.48s
+
+
+## Measured surface, captured separately from the test binary
+
+The tests assert the contract; this block records what the real binary actually prints, so a reader can judge
+the wording without re-running anything. Captured with ./target/debug/aitools (debug build of this tree).
+Each invocation gets a 6-second observation window with stdin held open; `killed_for_hanging=True` appears only
+on the two ACCEPTED cases, where "still serving" is the correct behaviour. `stdout_bytes=0` on every refusal is
+the property that makes the refusal safe for a client that pipes frames.
+
+# SPEC-009-R3d transport selection surface, captured 2026-12-09T12:39:09Z
+# binary: ./target/debug/aitools (debug build of this tree); each block is the literal command and its streams
+# stdin held open means the child was never sent EOF, so a refusal cannot be an EOF artefact
+# killed_for_hanging=True on an ACCEPTED transport only means it was still serving when the
+# 6-second observation window closed, which is correct; the same flag on a refused transport
+# would be the defect R3d removes (a session that started and then had nothing to say).
+
+$ aitools mcp serve --transport http
+  exit=2 killed_for_hanging=False stdout_bytes=0 stderr_bytes=122
+  stderr| error: invalid value 'http' for '--transport <TRANSPORT>'
+  stderr|   [possible values: stdio]
+  stderr| 
+  stderr| For more information, try '--help'.
+
+$ aitools mcp serve --transport HTTP
+  exit=2 killed_for_hanging=False stdout_bytes=0 stderr_bytes=122
+  stderr| error: invalid value 'HTTP' for '--transport <TRANSPORT>'
+  stderr|   [possible values: stdio]
+  stderr| 
+  stderr| For more information, try '--help'.
+
+$ aitools mcp serve --transport sse
+  exit=2 killed_for_hanging=False stdout_bytes=0 stderr_bytes=121
+  stderr| error: invalid value 'sse' for '--transport <TRANSPORT>'
+  stderr|   [possible values: stdio]
+  stderr| 
+  stderr| For more information, try '--help'.
+
+$ aitools mcp serve --transport streamable-http
+  exit=2 killed_for_hanging=False stdout_bytes=0 stderr_bytes=133
+  stderr| error: invalid value 'streamable-http' for '--transport <TRANSPORT>'
+  stderr|   [possible values: stdio]
+  stderr| 
+  stderr| For more information, try '--help'.
+
+$ aitools mcp serve --transport ''
+  exit=2 killed_for_hanging=False stdout_bytes=0 stderr_bytes=143
+  stderr| error: a value is required for '--transport <TRANSPORT>' but none was supplied
+  stderr|   [possible values: stdio]
+  stderr| 
+  stderr| For more information, try '--help'.
+
+$ aitools mcp serve --transport 'stdio ' (trailing space)
+  exit=2 killed_for_hanging=False stdout_bytes=0 stderr_bytes=164
+  stderr| error: invalid value 'stdio ' for '--transport <TRANSPORT>'
+  stderr|   [possible values: stdio]
+  stderr| 
+  stderr|   tip: a similar value exists: 'stdio'
+  stderr| 
+  stderr| For more information, try '--help'.
+
+$ aitools mcp serve --transport (no value)
+  exit=2 killed_for_hanging=False stdout_bytes=0 stderr_bytes=143
+  stderr| error: a value is required for '--transport <TRANSPORT>' but none was supplied
+  stderr|   [possible values: stdio]
+  stderr| 
+  stderr| For more information, try '--help'.
+
+$ aitools mcp serve --transport https://x/y
+  exit=2 killed_for_hanging=False stdout_bytes=0 stderr_bytes=129
+  stderr| error: invalid value 'https://x/y' for '--transport <TRANSPORT>'
+  stderr|   [possible values: stdio]
+  stderr| 
+  stderr| For more information, try '--help'.
+
+$ aitools mcp serve --help
+  exit=0 killed_for_hanging=False stdout_bytes=370 stderr_bytes=0
+  stdout| Serve MCP tools over newline-delimited JSON-RPC frames on stdin/stdout
+  stdout| 
+  stdout| Usage: aitools mcp serve [OPTIONS]
+  stdout| 
+  stdout| Options:
+  stdout|       --transport <TRANSPORT>  Transport to serve on. Only `stdio` is implemented; `http` is roadmap, so any other value is rejected here instead of starting a session. [default: stdio] [possible values: stdio]
+  stdout|   -h, --help                   Print help
+
+$ aitools mcp --help
+  exit=0 killed_for_hanging=False stdout_bytes=222 stderr_bytes=0
+  stdout| Usage: aitools mcp <COMMAND>
+  stdout| 
+  stdout| Commands:
+  stdout|   serve  Serve MCP tools over newline-delimited JSON-RPC frames on stdin/stdout
+  stdout|   help   Print this message or the help of the given subcommand(s)
+  stdout| 
+  stdout| Options:
+  stdout|   -h, --help  Print help
+
+$ aitools mcp serve --transport http  + one server/discover frame, stdin held open
+  exit=2 killed_for_hanging=False stdout_bytes=0 stderr_bytes=122
+  stderr| error: invalid value 'http' for '--transport <TRANSPORT>'
+  stderr|   [possible values: stdio]
+  stderr| 
+  stderr| For more information, try '--help'.
+
+$ aitools mcp serve --transport stdio  + one server/discover frame, stdin held open
+  exit=-9 killed_for_hanging=True stdout_bytes=258 stderr_bytes=0
+  stdout| {"id":1,"jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"aitools","version":"1.0.0"}},"cacheScope":"public","capabilities":{"tools":{}},"resultType":"complete","supportedVersions":["2026-07-28","2025-11-25"], …(257 B)
+
+$ aitools mcp serve  + one server/discover frame, stdin held open
+  exit=-9 killed_for_hanging=True stdout_bytes=258 stderr_bytes=0
+  stdout| {"id":1,"jsonrpc":"2.0","result":{"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"aitools","version":"1.0.0"}},"cacheScope":"public","capabilities":{"tools":{}},"resultType":"complete","supportedVersions":["2026-07-28","2025-11-25"], …(257 B)
+
+
+## What the surface proves, item by item
+
+- exit=2 on all eight rejected/absent-value forms, matching every other parse failure of the same option.
+- stderr always carries the offending value, the option name `--transport`, and `[possible values: stdio]`.
+- `stdio ` (trailing space) additionally gets clap's `tip: a similar value exists: 'stdio'`, which is the
+  distinction the old message lacked: a near-miss is pointed at the right spelling, while `http` is refused by
+  the same rule that says it is not built.
+- `--transport ''` and a missing value both report "a value is required … but none was supplied" and still show
+  the accepted set, so the empty-string case is not a mystery exit.
+- No refusal wrote a single stdout byte, and none needed stdin to close first.
+- `mcp serve --help` now states the summary line, the accepted value, and that `http` is roadmap.
+- `mcp --help` describes `serve` instead of leaving a bare command name.
+- The two accepted forms (--transport stdio, and the omitted flag) answer the modern `server/discover` frame
+  with the same DiscoverResult body as SPEC-009-R3c (supportedVersions ["2026-07-28","2025-11-25"],
+  capabilities.tools, cacheScope public, serverInfo in _meta) — 258 stdout bytes, unchanged behaviour.

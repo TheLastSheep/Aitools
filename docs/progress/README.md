@@ -16,5 +16,6 @@
 | [2026-12-09 · 节点 8](2026-12-09-08-r3j-deadline.md) | R3j 审批到期边界：去掉未经认可的 300 秒本地缩短 | 2 项真红→12/12、renderer 80/80、Rust 未改为 507/0/0；三项原生验收 BLOCKED |
 | [2026-12-09 · 节点 9](2026-12-09-09-r3b-stdio-framing.md) | SPEC-009-R3b 有界 stdio 帧与显式版本合同（任务 05） | 13 项真红→15/15 + 3 模块守卫、CLI 130→148、工作区 525/0/0、10 处变异全致死；进程级总额与原生验收仍未闭环 |
 | [2026-12-09 · 节点 10](2026-12-09-10-r3c-acceptance.md) | SPEC-009-R3c 外部 Agent 验收清单落地（任务 05 收口） | 清单 **29 automated / 4 source-only / 9 blocked** + 5 个锁步用例、CLI 148→153、工作区 530/0/0、10 处变异全致死（V1 让 5 用例集体超时）；`mcp.rs` 未改；第三方客户端联调 BLOCKED |
+| [2026-12-09 · 节点 11](2026-12-09-11-r3d-transport-refusal.md) | SPEC-009-R3d `mcp serve --transport` 在解析期拒绝非 stdio（任务 05 传输提示复核） | 4 项真红→6/6、CLI 153→159、工作区 536/0/0、6 处变异全致死；非法值 exit 2 且 `stdout` 零字节、帮助给出 `[possible values: stdio]`；**未实现 HTTP**，`mcp.rs` 未改；三项原生验收 BLOCKED |
 
 返回[文档索引](../README.md)。
