@@ -2,7 +2,7 @@
 
 日期：2026-12-08。以下第 1–7 节保留首次 Review 时点的范围和证据：`codex/compat-gaps` 当时的工作区、尚未提交的 R3j/R3k，以及用户提供的《Agent 原生友好的 Rust 开源跨平台桌面工具箱（Open-Core）深度调研与创业补充方案》。这次 Review 是工程进度与方向对齐，不是全仓安全审计、市场尽调或上线验收。
 
-**后续进度入口：** 用户随后授权分节点推进、提交并推送，R3j/R3k 与 MCP 已分别归档为 `d845edd`、`8022d68`；原两项稳定失败已在[节点 1a](../progress/2026-12-08-01a-tray-fixture.md)和[节点 1b](../progress/2026-12-08-01b-node-compat-fixtures.md)修复测试夹具。以[节点索引](../progress/README.md)查询最新验证，不把下文历史未完成状态或旧测量当作当前结果。
+**后续进度入口：** 用户随后授权分节点推进、提交并推送，R3j/R3k 与 MCP 已分别归档为 `d845edd`、`8022d68`；原两项稳定失败已在[节点 1a](../progress/2026-12-08-01a-tray-fixture.md)和[节点 1b](../progress/2026-12-08-01b-node-compat-fixtures.md)修复测试夹具。[节点 3](../progress/2026-12-08-03-hitl-reply-isolation.md)随后完成第 3 节问题 5 的前端确认卡回包隔离切片（R3l，3 项真红→绿，HITL 9/9、renderer 56/56）；宿主 run/approval identity、重叠 submitAgentTurn 和 DAG 收敛仍未解决，不能关闭整个 03 任务。以[节点索引](../progress/README.md)查询最新验证，不把下文历史未完成状态或旧测量当作当前结果。
 
 ## 1. 结论：可以继续开发，不能宣称治理闭环已完成
 

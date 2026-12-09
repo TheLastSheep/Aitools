@@ -932,6 +932,11 @@ export function createLauncherStore() {
     return true;
   }
 
+  /**
+   * Apply stream events; each suspension starts an independent confirmation card
+   *
+   * @example applyAgentStreamEvent({ error: { message: "Turn stopped" } });
+   */
   function applyAgentStreamEvent(ev: AgentStreamEvent): void {
     if ("token" in ev) {
       agentResponse += ev.token.text;
@@ -955,6 +960,7 @@ export function createLauncherStore() {
         expiresAt: Date.now() + boundedTimeout,
       };
       hitlDecision = null;
+      hitlIsResolving = false;
       agentStatus = "waiting_hitl";
       agentError = null;
       return;
@@ -1113,6 +1119,11 @@ export function createLauncherStore() {
     }
   }
 
+  /**
+   * Submit one decision; stale replies cannot mutate a terminal or replacement card
+   *
+   * @example await resolveHitl("approve_once"); // False if the card expired or was replaced.
+   */
   async function resolveHitl(resolution: HitlDecision): Promise<boolean> {
     if (!pendingHitl || hitlDecision || hitlIsResolving) return false;
     if (expireHitl()) return false;
@@ -1120,11 +1131,12 @@ export function createLauncherStore() {
       return false;
     }
 
-    const nodeId = pendingHitl.nodeId;
+    const card = pendingHitl;
     hitlDecision = resolution;
     hitlIsResolving = true;
     try {
-      const accepted = await resolveHitlStep(nodeId, resolution);
+      const accepted = await resolveHitlStep(card.nodeId, resolution);
+      if (pendingHitl !== card || expireHitl()) return false;
       if (!accepted) {
         hitlDecision = null;
         return false;
@@ -1137,12 +1149,13 @@ export function createLauncherStore() {
       }
       return true;
     } catch (err) {
+      if (pendingHitl !== card || expireHitl()) return false;
       hitlDecision = null;
       agentError = err instanceof Error ? err.message : String(err);
       agentStatus = "error";
       return false;
     } finally {
-      hitlIsResolving = false;
+      if (pendingHitl === card) hitlIsResolving = false;
     }
   }
 

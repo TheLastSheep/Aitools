@@ -1,0 +1,16 @@
+✔ spec_017_r3j_agent_events_preserve_completed_steps_and_deadline (2.820167ms)
+✔ spec_017_r3j_expired_and_duplicate_hitl_decisions_cannot_reach_the_host (0.547334ms)
+✔ spec_017_r3j_tier_two_never_grants_session_approval (0.247375ms)
+✔ spec_017_r3k_terminal_step_events_are_reviewable_and_retry_rearms_the_card (0.961083ms)
+✔ spec_017_r3k_rejected_turn_closes_the_card_and_keeps_completed_steps (0.2575ms)
+✔ spec_017_r3l_late_replies_cannot_overwrite_terminal_state (1.181291ms)
+✔ spec_017_r3l_late_failure_cannot_overwrite_same_node_replacement (0.147625ms)
+✔ spec_017_r3l_old_finally_cannot_clear_new_card_resolving (0.195209ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 8
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 705.003291

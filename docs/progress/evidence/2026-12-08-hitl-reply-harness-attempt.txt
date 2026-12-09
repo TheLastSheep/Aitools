@@ -1,0 +1,75 @@
+✔ spec_017_r3j_agent_events_preserve_completed_steps_and_deadline (2.960875ms)
+✖ spec_017_r3j_expired_and_duplicate_hitl_decisions_cannot_reach_the_host (0.529416ms)
+✖ spec_017_r3j_tier_two_never_grants_session_approval (0.300875ms)
+✔ spec_017_r3k_terminal_step_events_are_reviewable_and_retry_rearms_the_card (1.220208ms)
+✔ spec_017_r3k_rejected_turn_closes_the_card_and_keeps_completed_steps (0.311084ms)
+✖ spec_017_r3l_late_replies_cannot_overwrite_terminal_state (0.369333ms)
+✖ spec_017_r3l_late_failure_cannot_overwrite_same_node_replacement (0.288167ms)
+✖ spec_017_r3l_old_finally_cannot_clear_new_card_resolving (0.634084ms)
+ℹ tests 8
+ℹ suites 0
+ℹ pass 3
+ℹ fail 5
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 750.710375
+
+✖ failing tests:
+
+test at tests/launcher-agent-hitl.test.ts:118:1
+✖ spec_017_r3j_expired_and_duplicate_hitl_decisions_cannot_reach_the_host (0.529416ms)
+  TypeError: Cannot read properties of undefined (reading 'resolve')
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-hitl.test.ts:130:22)
+      at async Test.run (node:internal/test_runner/test:1332:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7)
+
+test at tests/launcher-agent-hitl.test.ts:156:1
+✖ spec_017_r3j_tier_two_never_grants_session_approval (0.300875ms)
+  TypeError: Cannot read properties of undefined (reading 'resolve')
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-hitl.test.ts:168:22)
+      at async Test.run (node:internal/test_runner/test:1332:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7)
+
+test at tests/launcher-agent-hitl.test.ts:235:1
+✖ spec_017_r3l_late_replies_cannot_overwrite_terminal_state (0.369333ms)
+  TypeError: Cannot read properties of undefined (reading 'resolve')
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-hitl.test.ts:276:20)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1325:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)
+      at Test.postRun (node:internal/test_runner/test:1465:19)
+      at Test.run (node:internal/test_runner/test:1390:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7)
+
+test at tests/launcher-agent-hitl.test.ts:292:1
+✖ spec_017_r3l_late_failure_cannot_overwrite_same_node_replacement (0.288167ms)
+  TypeError: Cannot read properties of undefined (reading 'reject')
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-hitl.test.ts:304:22)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1325:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)
+      at Test.postRun (node:internal/test_runner/test:1465:19)
+      at Test.run (node:internal/test_runner/test:1390:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7)
+
+test at tests/launcher-agent-hitl.test.ts:315:1
+✖ spec_017_r3l_old_finally_cannot_clear_new_card_resolving (0.634084ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+
+  0 !== 2
+
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-hitl.test.ts:329:12)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1325:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)
+      at Test.postRun (node:internal/test_runner/test:1465:19)
+      at Test.run (node:internal/test_runner/test:1390:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 2,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

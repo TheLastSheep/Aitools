@@ -12,5 +12,6 @@
 - [1a：托盘退出夹具](progress/2026-12-08-01a-tray-fixture.md)
 - [1b：QuickJS 镜像夹具](progress/2026-12-08-01b-node-compat-fixtures.md)
 - [2：离线导入边界](progress/2026-12-08-02-import-boundaries.md)
+- [3：审批回包前端隔离](progress/2026-12-08-03-hitl-reply-isolation.md)
 
 “已实现”“自动化已验证”“原生已验证”“用户接受”不互相替代。历史失败记录保留，后续修复用新节点链接说明，不改写旧数据。

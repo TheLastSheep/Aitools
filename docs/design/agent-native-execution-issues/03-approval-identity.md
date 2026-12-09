@@ -4,7 +4,9 @@
 
 **Blocked by:** 02：执行终态可信与首错收敛。
 
-**Status:** blocked；优先级 P0。
+**Status:** blocked；优先级 P0。前端确认卡回包切片已完成，整项仍依赖 02 及宿主/run 合同。
+
+**2026-12-08 局部进展：** [节点 3 / SPEC-017-R3l](../../progress/2026-12-08-03-hitl-reply-isolation.md)已验证同一卡的 success/false/reject/finally 隔离，3 项真红→绿、9/9 HITL store 测试；时钟 120→119→1→0、过期零 IPC、搜索往返和第二次显式决定均有状态层断言。下面对应审批回包子项只在此前端范围 source-verified；未验证共享 run/approval identity、跨 run 污染、broker 清理或浏览器视觉跳秒，故不勾选整体验收。
 
 - [ ] 先补规格，规定 run、node、approval identity 与在途提交行为；宿主和 renderer 共享同一关联合同。
 - [ ] Enter/Run Again 不产生未受管的重叠执行；旧事件、旧 invoke 成功/失败回包不会清掉新确认卡。

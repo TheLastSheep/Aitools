@@ -14,18 +14,46 @@ after(() => vite.close());
 
 const { createLauncherStore } = await vite.ssrLoadModule("/src/stores/launcher.svelte.ts");
 
+// Settlement controls exposed only after the real IPC boundary is reached.
+type HitlReply = { resolve(accepted: boolean): void; reject(error: Error): void };
+
+// Controlled host replies and clock for the real launcher store.
 type TestContext = {
   cleanup(): void;
   calls: Array<{ command: string; args: Record<string, unknown> }>;
+  hitlReplies: HitlReply[];
+  waitForHitlReply(index: number): Promise<HitlReply>;
+  setClock(value: number): void;
 };
 
-function installGlobals(t: TestContext | { after(fn: () => void): void }): TestContext {
-  const calls: Array<{ command: string; args: Record<string, unknown> }> = [];
+/**
+ * Install Tauri mocks with independently settleable approval replies
+ *
+ * @example const env = installGlobals(t); env.setClock(2_000);
+ */
+function installGlobals(t: { after(fn: () => void): void }): TestContext {
+  const calls: TestContext["calls"] = [];
+  const hitlReplies: TestContext["hitlReplies"] = [];
+  const replyWaiters = new Map<number, (reply: HitlReply) => void>();
   const internals = {
     transformCallback: () => 1,
-    async invoke(command: string, args: Record<string, unknown>) {
+
+    /**
+     * Defer HITL replies while other mocked commands remain immediate
+     *
+     * @example await internals.invoke("plugin:aitools|submit_agent_prompt", { traceId: "trace" });
+     */
+    async invoke(command: string, args: Record<string, unknown>): Promise<unknown> {
       calls.push({ command, args });
-      if (command.endsWith("|resolve_hitl_step")) return true;
+      if (command.endsWith("|resolve_hitl_step")) {
+        return new Promise<boolean>((resolve, reject) => {
+          const reply = { resolve, reject };
+          const index = hitlReplies.length;
+          hitlReplies.push(reply);
+          replyWaiters.get(index)?.(reply);
+          replyWaiters.delete(index);
+        });
+      }
       if (command.endsWith("|submit_agent_prompt")) {
         return { trace_id: String(args.traceId ?? "trace"), final_text: "" };
       }
@@ -54,8 +82,19 @@ function installGlobals(t: TestContext | { after(fn: () => void): void }): TestC
     }
   };
   t.after(cleanup);
-  return { cleanup, calls, setClock(value: number) { clock = value; } } as TestContext & {
-    setClock(value: number): void;
+  return {
+    cleanup,
+    calls,
+    hitlReplies,
+
+    /** Wait for IPC's lazy import without polling. @example const reply = await env.waitForHitlReply(0); */
+    async waitForHitlReply(index: number): Promise<HitlReply> {
+      if (hitlReplies[index]) return hitlReplies[index];
+      return new Promise((resolve) => replyWaiters.set(index, resolve));
+    },
+
+    /** Set the store clock without real timers. @example env.setClock(121_000); */
+    setClock(value: number): void { clock = value; },
   };
 }
 
@@ -71,8 +110,8 @@ function suspendedEvent(timeoutMs = 120_000) {
   };
 }
 
-test("spec_017_r3j_agent_events_preserve_completed_steps_and_deadline", (t) => {
-  const env = installGlobals(t) as ReturnType<typeof installGlobals>;
+test("spec_017_r3j_agent_events_preserve_completed_steps_and_deadline", async (t) => {
+  const env = installGlobals(t);
   const store = createLauncherStore();
 
   store.applyAgentStreamEvent({ node_started: { node_id: "read", tool_name: "os.files.read" } });
@@ -85,22 +124,27 @@ test("spec_017_r3j_agent_events_preserve_completed_steps_and_deadline", (t) => {
   assert.equal(store.remainingHitlSeconds(), 120);
   assert.equal(store.dagEvents.length, 3);
 
+  const card = store.pendingHitl;
   store.exitAgentToSearch();
   assert.equal(store.mode, "search");
+  assert.equal(store.pendingHitl, card);
   assert.equal(store.pendingHitl?.expiresAt, 121_000);
   assert.equal(store.agentStatus, "waiting_hitl");
   assert.equal(store.dagEvents.length, 3);
 
-  store.promoteToAgent();
+  await store.promoteToAgent();
   assert.equal(store.mode, "agent");
   assert.equal(store.pendingHitl?.nodeId, "write_note");
   assert.equal(store.remainingHitlSeconds(), 120);
+  assert.equal(store.pendingHitl, card);
+  assert.equal(store.hitlDecision, null);
+  assert.equal(store.hitlIsResolving, false);
+  assert.equal(env.calls.filter(({ command }) => command.endsWith("|resolve_hitl_step")).length, 0);
+  assert.equal(env.calls.filter(({ command }) => command.endsWith("|submit_agent_prompt")).length, 0);
 });
 
 test("spec_017_r3j_expired_and_duplicate_hitl_decisions_cannot_reach_the_host", async (t) => {
-  const env = installGlobals(t) as ReturnType<typeof installGlobals> & {
-    setClock(value: number): void;
-  };
+  const env = installGlobals(t);
   const store = createLauncherStore();
 
   store.applyAgentStreamEvent(suspendedEvent());
@@ -109,6 +153,7 @@ test("spec_017_r3j_expired_and_duplicate_hitl_decisions_cannot_reach_the_host", 
   const first = store.resolveHitl("approve_once");
   const duplicate = await store.resolveHitl("approve_once");
   assert.equal(duplicate, false);
+  (await env.waitForHitlReply(0)).resolve(true);
   assert.equal(await first, true);
   const resolveCalls = env.calls.filter(({ command }) => command.endsWith("|resolve_hitl_step"));
   assert.equal(resolveCalls.length, 1);
@@ -135,7 +180,7 @@ test("spec_017_r3j_expired_and_duplicate_hitl_decisions_cannot_reach_the_host", 
 });
 
 test("spec_017_r3j_tier_two_never_grants_session_approval", async (t) => {
-  const env = installGlobals(t) as ReturnType<typeof installGlobals>;
+  const env = installGlobals(t);
   const store = createLauncherStore();
   const event = suspendedEvent();
   event.hitl_suspended.risk_tier = "Tier2DestructiveOrExternal";
@@ -145,12 +190,14 @@ test("spec_017_r3j_tier_two_never_grants_session_approval", async (t) => {
   assert.equal(store.pendingHitl?.nodeId, "write_note");
   assert.equal(env.calls.length, 0);
 
-  assert.equal(await store.resolveHitl("approve_once"), true);
+  const approval = store.resolveHitl("approve_once");
+  (await env.waitForHitlReply(0)).resolve(true);
+  assert.equal(await approval, true);
   assert.equal(env.calls.filter(({ command }) => command.endsWith("|resolve_hitl_step")).length, 1);
 });
 
 test("spec_017_r3k_terminal_step_events_are_reviewable_and_retry_rearms_the_card", async (t) => {
-  const env = installGlobals(t) as ReturnType<typeof installGlobals>;
+  const env = installGlobals(t);
   const store = createLauncherStore();
   store.mode = "agent";
 
@@ -209,4 +256,174 @@ test("spec_017_r3k_rejected_turn_closes_the_card_and_keeps_completed_steps", asy
 
   const outcome = await store.resolveHitl("approve_once");
   assert.equal(outcome, false);
+});
+
+test("spec_017_r3l_late_replies_cannot_overwrite_terminal_state", async (t) => {
+  const env = installGlobals(t);
+  const terminalCases = [
+    {
+      event: { node_failed: { node_id: "write_note", error: "denied by policy" } },
+      status: "error",
+      error: "Step write_note failed: denied by policy",
+    },
+    {
+      event: { completed: { final_text: "finished", trace_id: "trace" } },
+      status: "done",
+      error: null,
+    },
+    {
+      event: { error: { message: "host stopped" } },
+      status: "error",
+      error: "host stopped",
+    },
+    {
+      event: null,
+      status: "error",
+      error: "Confirmation expired before the action was approved.",
+    },
+  ];
+
+  for (const terminal of terminalCases) {
+    for (const resolution of ["approve_once", "deny"]) {
+      for (const replyKind of ["accepted", "not_accepted", "rejected"]) {
+        env.setClock(1_000);
+        const store = createLauncherStore();
+        store.applyAgentStreamEvent({ token: { text: "Prior output. " } });
+        store.applyAgentStreamEvent({ node_completed: { node_id: "read", output: "kept" } });
+        store.applyAgentStreamEvent(suspendedEvent());
+        const replyIndex = env.hitlReplies.length;
+        const pending = store.resolveHitl(resolution);
+        const reply = await env.waitForHitlReply(replyIndex);
+        assert.equal(store.hitlIsResolving, true);
+
+        if (terminal.event) store.applyAgentStreamEvent(terminal.event);
+        else env.setClock(121_000);
+
+        if (replyKind === "rejected") reply.reject(new Error("late IPC failure"));
+        else reply.resolve(replyKind === "accepted");
+
+        const outcome = await pending;
+        assert.equal(store.agentStatus, terminal.status);
+        assert.equal(store.agentError, terminal.error);
+        assert.equal(store.pendingHitl, null);
+        assert.equal(store.hitlDecision, null);
+        assert.equal(store.hitlIsResolving, false);
+        assert.equal(store.agentResponse, "Prior output. ");
+        assert.deepEqual(store.dagEvents[0], { node_completed: { node_id: "read", output: "kept" } });
+        assert.equal(outcome, false);
+      }
+    }
+  }
+});
+
+test("spec_017_r3l_late_failure_cannot_overwrite_same_node_replacement", async (t) => {
+  const env = installGlobals(t);
+  const store = createLauncherStore();
+  store.applyAgentStreamEvent(suspendedEvent());
+  const firstCard = store.pendingHitl;
+  const first = store.resolveHitl("approve_once");
+  const firstReply = await env.waitForHitlReply(0);
+
+  // A replacement is a new card even with identical node ID, payload and deadline.
+  store.applyAgentStreamEvent(suspendedEvent());
+  const secondCard = store.pendingHitl;
+  assert.notEqual(secondCard, firstCard);
+  assert.equal(secondCard.nodeId, firstCard.nodeId);
+  firstReply.reject(new Error("obsolete approval failed"));
+  assert.equal(await first, false);
+
+  assert.equal(store.agentStatus, "waiting_hitl");
+  assert.equal(store.agentError, null);
+  assert.equal(store.pendingHitl, secondCard);
+  assert.equal(store.hitlDecision, null);
+  assert.equal(store.hitlIsResolving, false);
+  assert.equal(env.hitlReplies.length, 1);
+
+  store.exitAgentToSearch();
+  await store.promoteToAgent();
+  assert.equal(store.pendingHitl, secondCard);
+  assert.equal(store.hitlDecision, null);
+  assert.equal(store.hitlIsResolving, false);
+  assert.equal(env.calls.filter(({ command }) => command.endsWith("|resolve_hitl_step")).length, 1);
+  assert.equal(env.calls.filter(({ command }) => command.endsWith("|submit_agent_prompt")).length, 0);
+
+  // Only an explicit second call (not the old reply or mode switch) submits this card.
+  const second = store.resolveHitl("approve_once");
+  const secondReply = await env.waitForHitlReply(1);
+  assert.equal(env.calls.filter(({ command }) => command.endsWith("|resolve_hitl_step")).length, 2);
+  assert.equal(await store.resolveHitl("approve_once"), false);
+  assert.equal(env.hitlReplies.length, 2);
+  secondReply.resolve(true);
+  assert.equal(await second, true);
+  assert.equal(store.pendingHitl, secondCard);
+  assert.equal(store.hitlDecision, "approve_once");
+  assert.equal(store.hitlIsResolving, false);
+  assert.equal(store.agentStatus, "streaming");
+});
+
+test("spec_017_r3l_old_finally_cannot_clear_new_card_resolving", async (t) => {
+  const env = installGlobals(t);
+
+  for (const replyKind of ["accepted", "not_accepted", "rejected"]) {
+    const store = createLauncherStore();
+    const firstReplyIndex = env.hitlReplies.length;
+    store.applyAgentStreamEvent(suspendedEvent());
+    const first = store.resolveHitl("approve_once");
+    const firstReply = await env.waitForHitlReply(firstReplyIndex);
+    store.applyAgentStreamEvent({ node_completed: { node_id: "write_note", output: "first" } });
+    store.applyAgentStreamEvent(suspendedEvent());
+    const secondCard = store.pendingHitl;
+    const second = store.resolveHitl("deny");
+    assert.equal(store.hitlIsResolving, true);
+    assert.equal(store.hitlDecision, "deny");
+    const secondReply = await env.waitForHitlReply(firstReplyIndex + 1);
+    assert.equal(env.hitlReplies.length, firstReplyIndex + 2);
+
+    if (replyKind === "rejected") firstReply.reject(new Error("obsolete approval failed"));
+    else firstReply.resolve(replyKind === "accepted");
+
+    const outcome = await first;
+    assert.equal(store.hitlIsResolving, true);
+    assert.equal(store.hitlDecision, "deny");
+    assert.equal(store.pendingHitl, secondCard);
+    assert.equal(store.agentStatus, "waiting_hitl");
+    assert.equal(store.agentError, null);
+    assert.equal(outcome, false);
+
+    secondReply.resolve(true);
+    assert.equal(await second, true);
+    assert.equal(store.hitlIsResolving, false);
+    assert.equal(store.hitlDecision, "deny");
+    assert.equal(store.agentStatus, "error");
+    assert.equal(store.agentError, "Action denied by user.");
+  }
+});
+
+test("spec_017_r3l_deadline_ticks_and_expiry_block_decisions", async (t) => {
+  const env = installGlobals(t);
+
+  for (const resolution of ["approve_once", "approve_session", "deny"]) {
+    env.setClock(1_000);
+    const store = createLauncherStore();
+    store.applyAgentStreamEvent(suspendedEvent());
+    const card = store.pendingHitl;
+    assert.equal(card.expiresAt, 121_000);
+
+    for (const [now, seconds] of [[1_000, 120], [2_000, 119], [120_000, 1], [121_000, 0]]) {
+      env.setClock(now);
+      assert.equal(store.remainingHitlSeconds(), seconds);
+      assert.equal(store.pendingHitl, card);
+      assert.equal(env.hitlReplies.length, 0);
+    }
+
+    assert.equal(await store.resolveHitl(resolution), false);
+    assert.equal(store.pendingHitl, null);
+    assert.equal(store.hitlDecision, null);
+    assert.equal(store.hitlIsResolving, false);
+    assert.equal(store.agentStatus, "error");
+    assert.match(store.agentError, /expired/i);
+    assert.equal(store.remainingHitlSeconds(), 0);
+    assert.equal(await store.resolveHitl(resolution), false);
+    assert.equal(env.calls.filter(({ command }) => command.endsWith("|resolve_hitl_step")).length, 0);
+  }
 });

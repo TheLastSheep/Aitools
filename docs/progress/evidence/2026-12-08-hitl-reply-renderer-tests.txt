@@ -1,0 +1,70 @@
+✔ core module resolves once for sequential and concurrent callers (0.506375ms)
+✔ a rejected load is not cached and the next call retries (0.724875ms)
+✔ resetTauriCoreCache forces the next call to load again (0.091084ms)
+✔ spec_017_r3j_agent_events_preserve_completed_steps_and_deadline (2.283084ms)
+✔ spec_017_r3j_expired_and_duplicate_hitl_decisions_cannot_reach_the_host (0.473125ms)
+✔ spec_017_r3j_tier_two_never_grants_session_approval (0.2655ms)
+✔ spec_017_r3k_terminal_step_events_are_reviewable_and_retry_rearms_the_card (0.871916ms)
+✔ spec_017_r3k_rejected_turn_closes_the_card_and_keeps_completed_steps (0.331708ms)
+✔ spec_017_r3l_late_replies_cannot_overwrite_terminal_state (1.355542ms)
+✔ spec_017_r3l_late_failure_cannot_overwrite_same_node_replacement (0.254583ms)
+✔ spec_017_r3l_old_finally_cannot_clear_new_card_resolving (0.259834ms)
+✔ spec_017_r3l_deadline_ticks_and_expiry_block_decisions (0.23475ms)
+✔ keeps a single PNG or JPEG paste and delays the read until a launch (0.575958ms)
+✔ discarding a media selection also discards late bytes and errors (0.140625ms)
+✔ does not read image blobs above the host byte limit (1.990834ms)
+✔ real store ignores delayed selections after query, escape, mode, chip and wake changes (51.09125ms)
+✔ real store discards stale error and enters valid selection with captured query and cmd type (4.539042ms)
+✔ latest of two selections wins and uses the captured pasted-text payload (1.993833ms)
+✔ IME draft invalidates selection even after A to B to A (0.631541ms)
+✔ stale entry results never replace current UI and stale lists are retired exactly (68.582167ms)
+✔ current deferred entry uses selected wake trace and applies its result (2.415209ms)
+✔ accepted mainPush list receives only its own channel updates across exit and replacement (8.326792ms)
+✔ an unresolved obsolete entry channel cannot push into a newer accepted list (6.984375ms)
+✘ [ERROR] The build was canceled
+
+✔ debounces, drops stale responses and clears on empty text (11.415ms)
+✔ one keyboard row per pushed item after the recommendations (0.461542ms)
+✔ spec_015_r8_group_header_enters_the_feature_without_select (0.1455ms)
+✔ spec_017_r3g_resolve_active_search_option_id_tracks_main_push_hits_and_home (0.108916ms)
+✔ mainPush selection lifetime suppresses stale failures and preserves current errors (1.128917ms)
+Forced re-optimization of dependencies
+✔ a pasted selection replaces the query and keeps its paths through filtering and launch (4.517375ms)
+✔ a native copied file and directory reach the same typed action as a drop (1.311584ms)
+✔ an opaque Finder selection replaces an active query with ordered file paths (3.334791ms)
+✔ a native Finder image file stays a file even with a WebKit image representation (1.403959ms)
+✔ native chips keep POSIX filename characters and handle Windows paths (0.13375ms)
+✔ plain text falls back without guessing a native path (0.266333ms)
+✔ platforms without a native clipboard reader preserve DOM file paste (0.184292ms)
+✔ newer paste, input, window blur and wake discard pending native results (0.353ms)
+✔ preview, plain-text editing, composition and an untrusted image stay local (0.145042ms)
+✔ a DOM image is used when there are no native files or the read fails (0.182291ms)
+✔ an opaque native image reaches the existing image chip without reading it for text (0.319458ms)
+✔ invalid native image encoding and stale native image reads do not attach a chip (0.163042ms)
+WebSocket server error: Port is already in use
+✔ accepted host search records its round-trip duration (49.209417ms)
+✔ a stale search reply does not record a duration (15.869375ms)
+✔ list sub-input search records its round-trip duration (8.030292ms)
+✔ spec_017_r3i_shared_fixtures_match_the_existing_renderer_policy (1.137625ms)
+✔ spec_017_r3i_store_consumes_host_view_with_snapshot_and_lifecycle_guards (3.900792ms)
+✔ an older response cannot replace the latest input's matches (0.540458ms)
+✔ clearing input or changing mode invalidates pending loading and errors (0.084667ms)
+✔ spec_017_r3g_settings_shortcut_requires_mod_comma_and_no_ime (0.527792ms)
+✔ spec_017_r3g_platform_detection_and_shortcut_labels (0.262625ms)
+✔ fixed text filters by the matched title and launches with the exact chip payload (3.894916ms)
+✔ spec_017_r4_translucent_launcher_text_uses_safe_tokens (2.867042ms)
+WebSocket server error: Port is already in use
+Forced re-optimization of dependencies
+✔ indexed plugin search matches names and IDs without hiding unavailable entries (9.4365ms)
+✔ management IPC carries trace, propagates busy errors and returns scan diagnostics (2.291959ms)
+✔ completion notifies only current catalog subscribers (0.710542ms)
+✔ index change refreshes current query without closing settings and invalidates pending selection (1.897459ms)
+✔ older home result cannot restore a plugin after indexed search refresh (2.806416ms)
+ℹ tests 56
+ℹ suites 0
+ℹ pass 56
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1814.727417
