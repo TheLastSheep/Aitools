@@ -13,11 +13,16 @@
 | `.zpx` | `importable=true` | 成功 | 4 个插件文件与夹具逐字节一致 | 保留可执行位（`preload.js` = 755） |
 | `.zip` | `importable=true` | 成功 | 同上 | 同上 |
 | `.atp` | `importable=true` | 成功 | 4 个插件文件与夹具逐字节一致 | **不保留可执行位**（644）；目标目录额外含 `ATTOOLS-SIGNATURE.json` |
-| `.upx` / `.upxs` | **拒绝** | **拒绝** | — | 无上游 zTools 实现证据；uTools v5.0.0 起安装包为加密 + 开发者签名的 UPXS |
+| `.upx`（大小写不敏感） | `unsupported_upx`，**拒绝** | **拒绝** | 不创建目标、源 hash 不变 | 当前项目尚无经过验证的格式合同 / 合法可复现实例，不是断言外界不存在解析器 |
+| `.upxs`（大小写不敏感） | `unsupported_upxs`，**拒绝** | **拒绝** | 不创建目标、源 hash 不变 | [官方 changelog](https://res.u-tools.cn/update_description/5.0.0/index.html) v5.0.0：UPXS 安装包包括加密和开发者签名信息；不猜 ZIP/ASAR，不尝试解密 |
+
+上述两行于 **2026-12-08** 按 SPEC-012-R7a 更新分类与拒绝依据；UPXS 原分类为 `unknown`，一直拒绝。官方依据先由 Context7 历史条目定位，再于 2026-12-09 UTC 直接核实可访问的发布页及[更新日志](https://www.u-tools.cn/changelog/)（[证据](../progress/evidence/2026-12-08-upxs-official-source.txt)）；不是完整二进制格式合同。通用未知输入不再套用 UPX 解释，所有这些拒绝均明确不执行，并给出支持输入替代方案。合成 ZIP/ASAR 改名为 UPX/UPXS 也保持拒绝。见[节点报告与红绿证据](../progress/2026-12-08-02-import-boundaries.md)。其余历史阶段数据不重算。
 
 实测结论（`.zip` / `.zpx` / `.atp` 三条链路）：`inspect-legacy` → `import-legacy` → 再次 `inspect-legacy` 全部成功；源容器 SHA-256 未变；导入产物与合成夹具逐文件一致；三份报告均为 `executed=false`、`registered=false`、`enabled=false`、`requires_rescan=true`。导入**不是**原子发布，成功后仍需显式重扫。
 
 `.atp` 的两处差异是格式限制而非缺陷：其包清单 `ATTOOLS-SIGNATURE.json` 只记录 `path` + `sha256`，没有可执行标志，因此导入统一写 644；签名清单本身被一并复制进目标 v1 目录（复核时按普通文件计 5 个文件、无风险）。若插件依赖可执行位（例如自带原生辅助程序），请改用 `.zip` / `.zpx` / v1 目录导入，或在人工复核后自行 `chmod`。
+
+**2026-12-08 同源 CLI 回归增量（SPEC-012-R7b）：** 同一只读合成 v1 目录直接 import 与真实 `plugin pack` → `.atp` → import 对照：目录目标保留 0755/0644 和空目录；ATP 目标为 0644、无空目录且多一个 `ATTOOLS-SIGNATURE.json`。另一个同源内部 symlink 夹具在目录路径拒绝且不留目标，在 ATP 路径物化为 regular file；源链接、逐文件 hash 和 mode 不变，preload 未执行。两项运行时修改前后均通过，是既有 SPEC-009-R1a / CLI lib 测试的延伸回归，不是新发现或 packer 修改；不替换上面历史 4 文件样本的计数。详见[节点报告](../progress/2026-12-08-02-import-boundaries.md)。
 
 ## 2. 仍然拒绝的场景，以及用户需要补什么
 
@@ -25,7 +30,9 @@
 
 | 场景 | 报告中的动作指引 | 是否本阶段可修 |
 | --- | --- | --- |
-| `.upx` / `.upxs` 输入 | `To proceed: supply one of those supported inputs`（v1 目录 / 配对 ASAR / `.zpx` / `.zip` / `.atp`） | 否：无解析依据，不猜测容器 |
+| `.upx` 输入 | `To proceed: supply one of those supported inputs`（v1 目录 / 配对 ASAR / `.zpx` / `.zip` / `.atp`） | 保持拒绝：当前项目未有经过验证的格式合同 / 合法可复现实例，不外推为“没有解析器” |
+| `.upxs` 输入 | 同上；明确官方 v5.0.0 changelog 的加密 / 开发者签名依据 | 保持拒绝：不凭扩展名猜 ZIP/ASAR，不解密 |
+| 未知格式输入 | 同上；只说明 `unrecognized input format` 和非执行，不再提 UPX | 保持拒绝：须换成明确支持的输入 |
 | 目录根没有 `plugin.json` | `To proceed: inspect the directory whose root contains plugin.json, or add a root plugin.json to this directory` | 是（补文件） |
 | v1 与 v2 清单同时存在 | `To proceed: keep exactly one manifest at the plugin root` | 是 |
 | 缺少入口 | `To proceed: declare \`main\` (or \`development.main\`) or \`preload\` in plugin.json` | 是 |
@@ -98,7 +105,7 @@
 
 - **uTools 8.0 清单身份策略**：按用户决定暂缓（uTools 闭源且加密）。
 - **uTools 原生数据导出适配器**：本机未安装 uTools，没有已验证的原始单条导出形状；R8 的 zTools 契约不得当作 uTools 格式。带 `utools` 标签的 R6 逻辑快照已可完整演练。
-- **`.upx` / `.upxs` 解析**：无依据，不猜。
+- **`.upx` / `.upxs` 解析**：仍不实现。UPX 缺少本项目已验证的格式合同 / 合法可复现实例；UPXS 有官方加密与开发者签名说明，但没有据此实现解析或解密。两者拒绝依据与替代输入见 §1 / §2（2026-12-08 更正）。
 - **64 个缺失 API 成员**：无宿主 op，保持缺失（其中 4 个已在本阶段实现，见 §4）。
 - **签名应用上的性能 / 交互测量**：仍为 BLOCKED，本阶段的 UI 证据全部来自源码契约测试与渲染进程单测，不构成签名包验收。
 

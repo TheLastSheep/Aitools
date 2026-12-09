@@ -1,0 +1,35 @@
+warning: unused workspace dependency `enigo`
+  --> Cargo.toml:37:1
+   |
+37 | enigo = "0.3"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `enigo`
+warning: unused workspace dependency `xcap`
+  --> Cargo.toml:36:1
+   |
+36 | xcap = "0.3"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `xcap`
+warning: unused field `version` in `workspace.package`
+  --> Cargo.toml:18:1
+   |
+18 | version = "1.0.0"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.version`
+warning: workspace (manifest) generated 3 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.18s
+     Running tests/legacy_import.rs (target/debug/build/aitools-cli/bd34a7f2d9f9d6cd/out/legacy_import-bd34a7f2d9f9d6cd)
+
+running 2 tests
+same-source symlink: directory refused, target absent; ATP link=regular file (0644), bytes equal to index.html; original link=index.html unchanged; source SHA-256 maps/modes unchanged after each CLI step; ATP SHA-256/mode unchanged; preload marker absent
+test spec_012_r7b_cli_same_source_symlink_directory_refusal_and_atp_materialization ... ok
+same-source metadata: 5 source files; source preload=0555/ordinary=0444 -> unchanged; directory preload=0755/ordinary=0644, empty=true, signature=false; ATP preload=0644/ordinary=0644, empty=false, signature=true; source SHA-256 maps/modes equal after each CLI step; preload marker absent
+ATP SHA-256 before=1e72c69b4bcfb58eda61e4a05c4e37b34a7f8f680b5cd6dee61edc5d09c7cb5c; after=1e72c69b4bcfb58eda61e4a05c4e37b34a7f8f680b5cd6dee61edc5d09c7cb5c; mode before/after=0444
+test spec_012_r7b_cli_same_source_directory_and_atp_metadata ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.39s

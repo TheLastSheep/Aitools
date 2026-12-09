@@ -1,0 +1,22 @@
+UPXS official source verification
+Node date: 2026-12-08
+Fetch timestamp: 2026-12-09 05:19 UTC
+
+1. https://res.u-tools.cn/update_description/5.0.0/index.html
+Title: 欢迎使用 uTools 5.0.0 版本
+Section: 安全性, item 2
+Quote:
+为了进一步提升插件应用的安全性，我们现已将安装包格式升级为 UPXS 格式。这一格式不仅具有加密功能，还包含开发者信息签名，确保您安装的插件应用都是来自可信任的开发者，并且未被篡改。
+
+2. https://www.u-tools.cn/changelog/
+Section: uTools v5.0.0
+发布时间：2024-04-01
+Contains the same UPXS statement above.
+
+Retrieval history:
+Context7 /websites/u-tools_cn returned an indexed version of https://www.u-tools.cn/docs/guide/changelog.
+Direct WebFetch of that old URL and its .html variant returned 404.
+A domain-restricted web search found the two working official URLs above; both were fetched successfully and checked directly.
+
+Evidence limit:
+This verifies the vendor's documented encryption/signature description and release date, not a binary format schema, encryption algorithm, signature verification implementation, or authorization to decrypt a package. No real UPX/UPXS package was imported or executed. UPX refusal separately reflects this project's lack of a verified format contract and reproducible authorized sample, not a claim that no parser exists anywhere.

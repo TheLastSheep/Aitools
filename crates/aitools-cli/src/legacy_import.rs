@@ -216,6 +216,7 @@ fn kind(path: &Path) -> Result<&'static str> {
             Some("zpx") => "zpx",
             Some("zip") => "zip",
             Some("upx") => "unsupported_upx",
+            Some("upxs") => "unsupported_upxs",
             Some("atp") => "atp",
             _ => "unknown",
         },
@@ -316,9 +317,14 @@ fn inspect_entry(source: &Path, budget: &mut Budget) -> (LegacyEntryReport, Opti
             "symbolic_link" => return Err(refusal("source is a symbolic link")),
             "special_file" => return Err(refusal("source is a special file")),
             other => {
+                let reason = match other {
+                    "unsupported_upx" => "this project currently has no verified format contract or legally reproducible sample for UPX; no container parser is guessed",
+                    "unsupported_upxs" => "the official uTools changelog v5.0.0 (https://res.u-tools.cn/update_description/5.0.0/index.html) states that UPXS installation packages include encryption and developer signature information; no ZIP/ASAR container is guessed and no decryption is attempted",
+                    _ => "unrecognized input format; no container parser is guessed",
+                };
                 return Err(refusal(format!(
-                    "unsupported input: {other}; only v1 directories, paired ASAR, zTools ZPX/ZIP and aitools .atp packs can be imported; .upx has no upstream zTools implementation evidence, so no container parser is guessed. To proceed: supply one of those supported inputs"
-                )))
+                    "unsupported input: {other}; {reason}; input is not executed; only v1 directories, paired ASAR, zTools ZPX/ZIP and aitools .atp packs can be imported. To proceed: supply one of those supported inputs"
+                )));
             }
         }
         let root = fs::canonicalize(source)?;

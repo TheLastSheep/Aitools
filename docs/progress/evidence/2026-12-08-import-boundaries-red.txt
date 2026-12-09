@@ -1,0 +1,72 @@
+warning: unused workspace dependency `enigo`
+  --> Cargo.toml:37:1
+   |
+37 | enigo = "0.3"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `enigo`
+warning: unused workspace dependency `xcap`
+  --> Cargo.toml:36:1
+   |
+36 | xcap = "0.3"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `xcap`
+warning: unused field `version` in `workspace.package`
+  --> Cargo.toml:18:1
+   |
+18 | version = "1.0.0"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.version`
+warning: workspace (manifest) generated 3 warnings
+   Compiling aitools-cli v1.0.0 (/Users/harris/Desktop/aitools/crates/aitools-cli)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.12s
+     Running tests/legacy_import.rs (target/debug/build/aitools-cli/bd34a7f2d9f9d6cd/out/legacy_import-bd34a7f2d9f9d6cd)
+
+running 2 tests
+
+thread 'spec_012_r7a_unknown_input_diagnostic_is_format_neutral' (9195812) panicked at crates/aitools-cli/tests/legacy_import.rs:425:5:
+["/var/folders/rn/z78tpz1169d2bsdtlhs1v5br0000gn/T/.tmpCk8GGd/unknown.bin: audit failed: unsupported input: unknown; only v1 directories, paired ASAR, zTools ZPX/ZIP and aitools .atp packs can be imported; .upx has no upstream zTools implementation evidence, so no container parser is guessed. To proceed: supply one of those supported inputs"]
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+thread 'spec_012_r7a_upx_upxs_case_insensitive_refusal' (9195813) panicked at crates/aitools-cli/tests/legacy_import.rs:349:9:
+assertion `left == right` failed: upxs: {"configuration_migrated":false,"entries":[{"api_globals":[],"api_members":[],"errors":["audit failed: unsupported input: unknown; only v1 directories, paired ASAR, zTools ZPX/ZIP and aitools .atp packs can be imported; .upx has no upstream zTools implementation evidence, so no container parser is guessed. To proceed: supply one of those supported inputs"],"files":0,"importable":false,"kind":"unknown","manifest_loadable":false,"plugin_id":null,"risks":[],"source":"/var/folders/rn/z78tpz1169d2bsdtlhs1v5br0000gn/T/.tmphhuFBa/collection/fixture.upxs","total_bytes":0}],"errors":["/var/folders/rn/z78tpz1169d2bsdtlhs1v5br0000gn/T/.tmphhuFBa/collection/fixture.upxs: audit failed: unsupported input: unknown; only v1 directories, paired ASAR, zTools ZPX/ZIP and aitools .atp packs can be imported; .upx has no upstream zTools implementation evidence, so no container parser is guessed. To proceed: supply one of those supported inputs"],"limits":{"max_api_scan_bytes":1048576,"max_depth":32,"max_entries":10000,"max_manifest_bytes":1048576,"max_total_bytes":268435456},"runtime_compatibility_verified":false,"source":"/var/folders/rn/z78tpz1169d2bsdtlhs1v5br0000gn/T/.tmphhuFBa/collection/fixture.upxs","source_kind":"unknown","user_data_migrated":false,"warnings":["This is static inspection only; manifest loadability does not guarantee runtime API compatibility (including Electron/Node, native addons, account or cloud APIs).","Configuration and user database data are not migrated; no host preferences or user databases are opened. Only the explicitly supplied plugin source is inspected/copied.","Use an offline, stable source and destination parent. Metadata rechecks do not protect against hostile concurrent replacement.","Import does not execute, register, enable or grant permissions. Rescan the destination only after successful completion; this is not atomic publication."]}
+  left: String("unknown")
+ right: "unsupported_upxs"
+test spec_012_r7a_unknown_input_diagnostic_is_format_neutral ... FAILED
+test spec_012_r7a_upx_upxs_case_insensitive_refusal ... FAILED
+
+failures:
+
+failures:
+    spec_012_r7a_unknown_input_diagnostic_is_format_neutral
+    spec_012_r7a_upx_upxs_case_insensitive_refusal
+
+test result: FAILED. 0 passed; 2 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.36s
+
+error: test failed, to rerun pass `-p aitools-cli --test legacy_import`
+     Running tests/legacy_ztools_packages.rs (target/debug/build/aitools-cli/6827c40c7c55db2e/out/legacy_ztools_packages-6827c40c7c55db2e)
+
+running 1 test
+
+thread 'spec_012_r7a_upx_upxs_do_not_sniff_supported_containers' (9195849) panicked at crates/aitools-cli/tests/legacy_ztools_packages.rs:648:13:
+assertion `left == right` failed: zip as upxs
+  left: "unknown"
+ right: "unsupported_upxs"
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test spec_012_r7a_upx_upxs_do_not_sniff_supported_containers ... FAILED
+
+failures:
+
+failures:
+    spec_012_r7a_upx_upxs_do_not_sniff_supported_containers
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 15 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p aitools-cli --test legacy_ztools_packages`
+error: 2 targets failed:
+    `-p aitools-cli --test legacy_import`
+    `-p aitools-cli --test legacy_ztools_packages`

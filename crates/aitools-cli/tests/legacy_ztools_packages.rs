@@ -626,6 +626,44 @@ fn spec_012_r7_existing_target_overlap_and_unsupported_extensions() {
     }
 }
 
+#[test]
+fn spec_012_r7a_upx_upxs_do_not_sniff_supported_containers() {
+    for (format, bytes) in [("zip", zip(&files(), false, false)), ("asar", basic_asar())] {
+        let tmp = tempfile::tempdir().unwrap();
+        let supported = tmp.path().join(format!("baseline.{format}"));
+        fs::write(&supported, &bytes).unwrap();
+        assert!(inspect_legacy(&supported).unwrap().entries[0].importable);
+        for (extension, expected) in [
+            ("upxs", "unsupported_upxs"),
+            ("UPXS", "unsupported_upxs"),
+            ("UpXs", "unsupported_upxs"),
+            ("upx", "unsupported_upx"),
+            ("UPX", "unsupported_upx"),
+            ("UpX", "unsupported_upx"),
+        ] {
+            let path = tmp.path().join(format!("renamed.{extension}"));
+            fs::write(&path, &bytes).unwrap();
+            let before = Sha256::digest(fs::read(&path).unwrap());
+            let report = inspect_legacy(&path).unwrap();
+            assert_eq!(report.source_kind, expected, "{format} as {extension}");
+            assert_eq!(report.entries[0].kind, expected);
+            assert!(!report.entries[0].importable);
+            assert!(!report.entries[0].manifest_loadable);
+            assert!(!report.runtime_compatibility_verified);
+            assert!(report.warnings.join(";").contains("does not execute"));
+            let target = tmp.path().join("out");
+            let error = import_legacy(&path, &target).unwrap_err().to_string();
+            assert!(error.contains("unsupported input"), "{error}");
+            assert!(error.contains(expected), "{error}");
+            assert!(error.contains("not executed"), "{error}");
+            assert!(error.contains("To proceed"), "{error}");
+            assert!(!target.exists());
+            assert_eq!(before, Sha256::digest(fs::read(&path).unwrap()));
+            fs::remove_file(path).unwrap();
+        }
+    }
+}
+
 // `.atp` is this repository's own pack format (`pack_plugin`, SPEC-009-R1), not a zTools
 // package. Preflight verifies the declared file set and per-file SHA-256 digests only.
 const ATP_MANIFEST: &[u8] = br#"{"name":"atp-fixture","main":"index.html"}"#;

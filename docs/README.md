@@ -7,4 +7,10 @@
 - [规格目录](specs/)：[架构约束](specs/SPEC-000-architecture-invariants.md)、[CLI/MCP](specs/SPEC-009-cli-mcp-skills-and-dsh.md)、[Agent 编排](specs/SPEC-011-agent-orchestration-and-memory.md)、[离线导入](specs/SPEC-012-three-tier-ecosystem-sdk-and-migration.md)、[插件运行时](specs/SPEC-015-ztools-zero-mod-runtime.md)、[桌面宿主](specs/SPEC-016-desktop-wiring-and-security.md)、[UI](specs/SPEC-017-production-ui-and-builtin-plugins.md)。
 - [ZTools 平替验收](verification/ztools-replacement.md)、[使用链路](verification/ztools-usage-check.md)、[兼容矩阵](verification/ztools-compat-matrix.md)：原生、fixture、mock 和用户验收分层记录。
 
+## 2026-12-08 节点
+
+- [1a：托盘退出夹具](progress/2026-12-08-01a-tray-fixture.md)
+- [1b：QuickJS 镜像夹具](progress/2026-12-08-01b-node-compat-fixtures.md)
+- [2：离线导入边界](progress/2026-12-08-02-import-boundaries.md)
+
 “已实现”“自动化已验证”“原生已验证”“用户接受”不互相替代。历史失败记录保留，后续修复用新节点链接说明，不改写旧数据。

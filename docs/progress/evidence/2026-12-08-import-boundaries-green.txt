@@ -1,0 +1,81 @@
+warning: unused workspace dependency `enigo`
+  --> Cargo.toml:37:1
+   |
+37 | enigo = "0.3"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `enigo`
+warning: unused workspace dependency `xcap`
+  --> Cargo.toml:36:1
+   |
+36 | xcap = "0.3"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `xcap`
+warning: unused field `version` in `workspace.package`
+  --> Cargo.toml:18:1
+   |
+18 | version = "1.0.0"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.version`
+warning: workspace (manifest) generated 3 warnings
+   Compiling aitools-cli v1.0.0 (/Users/harris/Desktop/aitools/crates/aitools-cli)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 2.60s
+     Running tests/legacy_import.rs (target/debug/build/aitools-cli/bd34a7f2d9f9d6cd/out/legacy_import-bd34a7f2d9f9d6cd)
+
+running 15 tests
+test spec_012_r5_preserves_local_dot_paths_and_bom_manifest ... ok
+test spec_012_r5_rejects_dual_manifests_and_missing_entrypoints ... ok
+test spec_012_r5_existing_destination_is_never_overwritten ... ok
+test spec_012_r5_native_addons_warn_without_executing_or_reading_user_databases ... ok
+test spec_012_r5_rejects_overlapping_and_missing_parent_destinations ... ok
+test spec_012_r5a_inactive_development_url_warns_but_active_url_is_refused ... ok
+test spec_012_r5_bounds_total_bytes_and_depth_before_creating_destination ... ok
+test spec_012_r7a_unknown_input_diagnostic_is_format_neutral ... ok
+test spec_012_r5_preserves_source_hashes_and_both_alias_fixtures_load_as_v1 ... ok
+test spec_012_r5_rejects_symlinks_special_files_and_canonical_destination_aliases ... ok
+test spec_012_r5_reports_all_archives_unknowns_and_bad_manifests ... ok
+same-source symlink: directory refused, target absent; ATP link=regular file (0644), bytes equal to index.html; original link=index.html unchanged; source SHA-256 maps/modes unchanged after each CLI step; ATP SHA-256/mode unchanged; preload marker absent
+test spec_012_r7b_cli_same_source_symlink_directory_refusal_and_atp_materialization ... ok
+same-source metadata: 5 source files; source preload=0555/ordinary=0444 -> unchanged; directory preload=0755/ordinary=0644, empty=true, signature=false; ATP preload=0644/ordinary=0644, empty=false, signature=true; source SHA-256 maps/modes equal after each CLI step; preload marker absent
+ATP SHA-256 before=6825c4d81823b3f3a60f179e7e20438c829c42fc7ccb2571558aa6b82bd13ca3; after=6825c4d81823b3f3a60f179e7e20438c829c42fc7ccb2571558aa6b82bd13ca3; mode before/after=0444
+test spec_012_r7b_cli_same_source_directory_and_atp_metadata ... ok
+test spec_012_r7a_upx_upxs_case_insensitive_refusal ... ok
+test spec_012_r5_rejects_escaping_missing_and_development_entrypoints ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.47s
+
+     Running tests/legacy_manifest_advisories.rs (target/debug/build/aitools-cli/ca6fbbaf9c0041c3/out/legacy_manifest_advisories-ca6fbbaf9c0041c3)
+
+running 4 tests
+test spec_012_r11_reports_ignored_keys_dropped_description_and_default_differences ... ok
+test spec_012_r11_advisories_are_bounded_and_sorted ... ok
+test spec_012_r11_advisories_apply_to_packages_and_stay_quiet_when_nothing_degrades ... ok
+test spec_012_r11_fixable_refusals_and_errors_state_the_required_action ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/legacy_ztools_packages.rs (target/debug/build/aitools-cli/6827c40c7c55db2e/out/legacy_ztools_packages-6827c40c7c55db2e)
+
+running 16 tests
+test spec_012_r7_existing_target_overlap_and_unsupported_extensions ... ok
+test spec_012_r7_packages_readonly_input_and_symlink_roots ... ok
+test spec_012_r7_official_asar_node_zlib_independent_fixtures ... ok
+test spec_012_r7_atp_pack_readonly_preflight_and_safe_import ... ok
+test spec_012_r7_zip_crc_lengths_flags_multidisk_zip64_truncation ... ok
+test spec_012_r7_atp_pack_manifest_must_match_archive_exactly ... ok
+test spec_012_r7_zip_rejects_link_extras_reparse_and_device_attributes ... ok
+test spec_012_r7_zpx_brotli_gzip_readonly_roundtrip ... ok
+test spec_012_r7_reserved_device_aliases_across_zip_zpx_asar ... ok
+test spec_012_r7_zip_stored_deflate_directories_native_unpack_readback ... ok
+test spec_012_r7_zip_duplicates_case_parent_reserved_and_unsafe_paths ... ok
+test spec_012_r7_zpx_shared_asar_paths_ranges_and_integrity ... ok
+test spec_012_r7a_upx_upxs_do_not_sniff_supported_containers ... ok
+test spec_012_r7_zpx_truncated_trailing_multistream_and_external_refused ... ok
+test spec_012_r7_zip_observed_stream_eof_crc_and_bomb_bounds ... ok
+test spec_012_r7_zpx_actual_264_mib_bomb_and_header_bounds ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.48s
