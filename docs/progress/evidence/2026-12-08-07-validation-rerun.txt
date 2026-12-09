@@ -1,0 +1,115 @@
+# Node 7 · full validation rerun on the committed tree (2026-12-09 UTC)
+
+Repos: `/Users/harris/Desktop/aitools` · branch `codex/compat-gaps` · commit `50f6ef3950905a1a609769d35ca4c60dae2b9e03`
+Working tree before the rerun was clean (`git status --porcelain` empty except this evidence file).
+Every command below was run from the committed state; exit codes are captured with `$?`, not through a pipe.
+
+## Rust gates (AGENTS.md chain)
+
+```
+$ cargo fmt --all --check                                  -> fmt_exit=0
+$ cargo clippy --workspace --all-targets -- -D warnings     -> clippy_exit=0
+$ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace -> doc_exit=0
+$ cargo test --workspace                                    -> test_exit=0
+```
+
+Clippy and rustdoc exit 0. Both still print 6 / 3 pre-existing Cargo **manifest** warnings
+(`unused workspace dependency enigo`, `unused workspace dependency xcap`, `unused field version in
+workspace.package`, `unused dependency aitools-telemetry` in `aitools-core`). Manifest lints are
+warn-by-default and are not promoted by `-D warnings`; they are unrelated to node 6 and unchanged
+since node 4. Not silenced, not fixed in this node.
+
+Workspace tests: **56 result summaries, 507 passed / 0 failed / 0 ignored**.
+
+Node-relevant targets: `aitools_ai` lib 52, `tauri_plugin_aitools` lib 147, `aitools_desktop_lib`
+(src-tauri) 14. Node 6 regression families, all `ok`:
+
+- `spec_007_r7a_*` — 16 (approval broker identity, registration drop, deadline, concurrent resolvers)
+- `spec_016_r6b_*` — 7 (single active run, broker-derived focus suppression, four-identity resolve,
+  per-run policy history, blocking holder lease, `{run_id,event}` envelope, lease release on settle)
+- `spec_011_r5c_*` — 4 (executor accepts only host run handles)
+
+```
+$ cargo test -p aitools-core --test parity  -> exit 0, test result: ok. 5 passed; 0 failed
+```
+
+## Renderer
+
+```
+$ node --test tests/*.test.ts   (packages/renderer-svelte)  -> exit 0
+  ℹ tests 77 / ℹ pass 77 / ℹ fail 0 / ℹ cancelled 0 / ℹ skipped 0
+$ pnpm check  (svelte-check --tsconfig ./tsconfig.json)      -> exit 0
+  svelte-check found 0 errors and 0 warnings
+$ pnpm build                                                 -> exit 0
+  dist/assets/index-BzJV96XC.js  176.99 kB │ gzip: 58.15 kB   (✓ built in 792ms)
+$ pnpm --filter @aitools/sdk typecheck                       -> exit 0, no diagnostics
+```
+
+The 21 new renderer tests are all `spec_017_r3m_*` (cross-run / expiry / delivery-failure state
+machine). Baseline at node 4 was 56.
+
+## Mounted-browser audit (real Svelte App, isolated headless Chrome, mocked Tauri IPC)
+
+```
+$ node packages/renderer-svelte/tests/launcher-agent-hitl-browser.mjs -> browser_exit=0
+  launcher agent HITL identity browser audit passed: 4 runs, 3 explicit decisions;
+  DOM 120 -> 119 and 120 -> 1 -> Expired; search round trips, stale-channel suppression,
+  settlement-locked retry, unconfirmed notice settled by host success
+  isolated Chrome profile cleanup verified
+```
+
+Passed on the first attempt in this rerun (node 6 needed one unchanged rerun after a Chrome
+startup failure; both logs are retained in `2026-12-08-r3m-browser-initial-failure.txt` and
+`2026-12-08-run-identity-browser.txt`).
+
+## Harness replay and plugin audit (literal invocations)
+
+`harness replay` takes exactly one `<FILE>` and `plugin audit` exactly one `<DIR>`
+(`aitools harness replay --help` -> `Usage: aitools harness replay [OPTIONS] <FILE>`), so both are
+looped; the multi-path forms recorded in `2026-12-08-r6b-native-readings.txt` are shorthand, and
+that file now points here for the literal loops.
+
+```
+$ for f in tests/traces/*.ztrace; do cargo run --offline -q -p aitools-cli -- \
+      harness replay "$f" --assert-no-anomalies; done
+  replay_ok=6 replay_fail=0        (agent_hitl, builtin_ecosystem, legacy_sync, sdk_telemetry,
+                                    wake_context, wasm_devtools; each anomalies=0 errors=0)
+
+$ for d in plugins/builtin/* examples/plugins/*; do cargo run --offline -q -p aitools-cli -- \
+      plugin audit "$d"; done
+  audit_ok=11 audit_fail=0         (8 builtin + 3 examples; every JSON has "skill_valid": true
+                                    and "warnings": [])
+```
+
+## Core-only benchmark (not the signed wake/RSS gate)
+
+```
+$ cargo bench --offline -p aitools-core --bench wake_latency -> exit 0
+  1200-feature search: P50=943us, P99=1414us (budget: <= 5000us)
+  LMDB get_doc:        P50=0us, P99=1us (SPEC-000 P50 <= 300us, P99 <= 5000us)
+```
+
+1,200 features / 200 searches / 200 storage reads, integer-microsecond resolution (`0us` is a
+floor, not zero cost). The runner compares readings and does not hard-assert. This is a core query
+benchmark: it establishes nothing about global hotkey-to-visible wake latency, selection copy,
+native IPC, RSS or installer size, and no budget was relaxed.
+
+## Previously failing workspace tests, now green
+
+The two failures recorded in the roadmap (`spec_016_r7_tray_quit_signals_only_the_verified_owner`,
+`spec_015_r2_pure_rust_quickjs_node_compat_runs_real_ztools_without_node`) were both observed
+`... ok` in this 507-test run.
+
+## Not run in this node (no authorization / out of scope)
+
+Signed or notarized build, installation into `/Applications`, real user-profile mutation, real MCP
+client configuration, TCC grant or measurement, release/promotion, Windows/Linux, real process
+termination, file undo.
+
+## Raw logs archived with this record
+
+- `2026-12-08-07-workspace-tests.txt` — full `cargo test --workspace` output; the file contains
+  exactly **507** `... ok` lines and **0** `... FAILED` lines, matching the summary tally.
+- `2026-12-08-07-renderer-tests.txt` — full `node --test tests/*.test.ts` spec output; **77** `✔`
+  lines, **0** `✖`, matching the 77/77 summary.
+- `2026-12-08-07-browser.txt` — mounted-Chromium audit stdout (4 runs / 3 decisions, profile cleanup).

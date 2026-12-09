@@ -1,0 +1,95 @@
+# node 7 raw log · node --test tests/*.test.ts in packages/renderer-svelte · exit 0 · 77/77
+✔ core module resolves once for sequential and concurrent callers (0.520125ms)
+✔ a rejected load is not cached and the next call retries (0.651792ms)
+✔ resetTauriCoreCache forces the next call to load again (0.089833ms)
+Forced re-optimization of dependencies
+✔ spec_017_r3m_ticket_is_acquired_before_first_await_and_blocks_reentry (3.670916ms)
+✔ spec_017_r3m_expiry_does_not_release_invoke_lock_or_cancel_on_search (26.177ms)
+✔ spec_017_r3m_error_does_not_release_invoke_lock_or_cancel_on_search (0.915166ms)
+✔ spec_017_r3m_old_run_accepted_cannot_mutate_new_card_clicked_false (10.339125ms)
+✔ spec_017_r3m_old_run_accepted_cannot_mutate_new_card_clicked_true (7.5035ms)
+✔ spec_017_r3m_old_run_negative_cannot_mutate_new_card_clicked_false (17.330834ms)
+✔ spec_017_r3m_old_run_negative_cannot_mutate_new_card_clicked_true (0.660458ms)
+✔ spec_017_r3m_old_run_rejected_cannot_mutate_new_card_clicked_false (0.695084ms)
+✔ spec_017_r3m_old_run_rejected_cannot_mutate_new_card_clicked_true (0.696625ms)
+✔ spec_017_r3m_malformed_or_mismatched_envelopes_never_change_the_bound_run (0.575417ms)
+✔ spec_017_r3m_invalid_result_identity_undefined_cannot_report_success (0.721542ms)
+✔ spec_017_r3m_invalid_result_identity__cannot_report_success (11.046333ms)
+✔ spec_017_r3m_invalid_result_identity_42_cannot_report_success (1.302584ms)
+✔ spec_017_r3m_invalid_result_identity_other-run_cannot_report_success (20.489292ms)
+✔ spec_017_r3m_failed_run_keeps_first_error_and_terminal_timeline_resolve (1.302291ms)
+✔ spec_017_r3m_failed_run_keeps_first_error_and_terminal_timeline_reject (1.228417ms)
+✔ spec_017_r3m_settlement_retires_cards_even_after_local_denial (12.359166ms)
+✔ spec_017_r3m_preview_uses_distinct_envelopes_and_never_fakes_approval (478.409ms)
+✔ spec_017_r3m_resolve_delivery_failure_stays_unsettled_until_the_host_answers (1.04625ms)
+✔ spec_017_r3m_host_failure_after_local_expiry_is_not_revived (0.468875ms)
+✔ spec_017_r3m_second_card_after_expiry_needs_its_own_decision (1.104834ms)
+Forced re-optimization of dependencies
+✔ spec_017_r3j_agent_events_preserve_completed_steps_and_deadline (2.576625ms)
+✔ spec_017_r3j_expired_and_duplicate_hitl_decisions_cannot_reach_the_host (0.555459ms)
+✔ spec_017_r3j_tier_two_never_grants_session_approval (0.265542ms)
+✔ spec_017_r3k_terminal_step_events_are_reviewable_and_retry_rearms_the_card (0.883167ms)
+✔ spec_017_r3k_rejected_turn_closes_the_card_and_keeps_completed_steps (0.265125ms)
+✔ spec_017_r3l_late_replies_cannot_overwrite_terminal_state (1.368708ms)
+✔ spec_017_r3l_late_failure_cannot_overwrite_same_node_replacement (0.241209ms)
+✔ spec_017_r3l_old_finally_cannot_clear_new_card_resolving (0.243208ms)
+✔ spec_017_r3l_deadline_ticks_and_expiry_block_decisions (0.264375ms)
+✔ keeps a single PNG or JPEG paste and delays the read until a launch (0.581417ms)
+✔ discarding a media selection also discards late bytes and errors (0.140833ms)
+✔ does not read image blobs above the host byte limit (2.110125ms)
+Forced re-optimization of dependencies
+✔ real store ignores delayed selections after query, escape, mode, chip and wake changes (69.220167ms)
+✔ real store discards stale error and enters valid selection with captured query and cmd type (3.393458ms)
+✔ latest of two selections wins and uses the captured pasted-text payload (2.285375ms)
+✔ IME draft invalidates selection even after A to B to A (1.870125ms)
+✔ stale entry results never replace current UI and stale lists are retired exactly (44.368042ms)
+✔ current deferred entry uses selected wake trace and applies its result (11.360834ms)
+✔ accepted mainPush list receives only its own channel updates across exit and replacement (19.614208ms)
+✔ an unresolved obsolete entry channel cannot push into a newer accepted list (18.301792ms)
+✘ [ERROR] The build was canceled
+
+✔ debounces, drops stale responses and clears on empty text (1.015459ms)
+✔ one keyboard row per pushed item after the recommendations (0.529292ms)
+✔ spec_015_r8_group_header_enters_the_feature_without_select (0.146333ms)
+✔ spec_017_r3g_resolve_active_search_option_id_tracks_main_push_hits_and_home (0.106291ms)
+✔ mainPush selection lifetime suppresses stale failures and preserves current errors (2.591375ms)
+Forced re-optimization of dependencies
+✔ a pasted selection replaces the query and keeps its paths through filtering and launch (4.4945ms)
+✔ a native copied file and directory reach the same typed action as a drop (2.0455ms)
+✔ an opaque Finder selection replaces an active query with ordered file paths (0.206625ms)
+✔ a native Finder image file stays a file even with a WebKit image representation (0.252625ms)
+✔ native chips keep POSIX filename characters and handle Windows paths (0.121875ms)
+✔ plain text falls back without guessing a native path (0.244291ms)
+✔ platforms without a native clipboard reader preserve DOM file paste (0.156084ms)
+✔ newer paste, input, window blur and wake discard pending native results (0.327125ms)
+✔ preview, plain-text editing, composition and an untrusted image stay local (0.154959ms)
+✔ a DOM image is used when there are no native files or the read fails (0.202458ms)
+✔ an opaque native image reaches the existing image chip without reading it for text (0.282167ms)
+✔ invalid native image encoding and stale native image reads do not attach a chip (0.173584ms)
+WebSocket server error: Port is already in use
+Forced re-optimization of dependencies
+✔ accepted host search records its round-trip duration (2.322583ms)
+✔ a stale search reply does not record a duration (8.492916ms)
+✔ list sub-input search records its round-trip duration (6.976667ms)
+✔ spec_017_r3i_shared_fixtures_match_the_existing_renderer_policy (1.120041ms)
+✔ spec_017_r3i_store_consumes_host_view_with_snapshot_and_lifecycle_guards (2.988375ms)
+✔ an older response cannot replace the latest input's matches (0.665208ms)
+✔ clearing input or changing mode invalidates pending loading and errors (0.116125ms)
+✔ spec_017_r3g_settings_shortcut_requires_mod_comma_and_no_ime (0.472208ms)
+✔ spec_017_r3g_platform_detection_and_shortcut_labels (0.269834ms)
+✔ fixed text filters by the matched title and launches with the exact chip payload (4.145791ms)
+✔ spec_017_r4_translucent_launcher_text_uses_safe_tokens (1.690958ms)
+Forced re-optimization of dependencies
+✔ indexed plugin search matches names and IDs without hiding unavailable entries (0.8095ms)
+✔ management IPC carries trace, propagates busy errors and returns scan diagnostics (2.05775ms)
+✔ completion notifies only current catalog subscribers (0.757959ms)
+✔ index change refreshes current query without closing settings and invalidates pending selection (2.932125ms)
+✔ older home result cannot restore a plugin after indexed search refresh (2.240208ms)
+ℹ tests 77
+ℹ suites 0
+ℹ pass 77
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2487.31325

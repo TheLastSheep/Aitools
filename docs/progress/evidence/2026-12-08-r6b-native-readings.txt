@@ -11,7 +11,8 @@ $ cargo bench --offline -p aitools-core --bench wake_latency -> exit 0 (two inde
 below P50 300 / P99 5,000 µs. 0 µs is whole-microsecond resolution, not zero cost. The runner
 compares readings; it does not hard-assert them.
 
-$ cargo run --offline -p aitools-cli -- harness replay tests/traces/*.ztrace --assert-no-anomalies
+$ for f in tests/traces/*.ztrace; do cargo run --offline -q -p aitools-cli -- harness replay "$f" --assert-no-anomalies; done
+  (shorthand recorded here first; `harness replay` accepts exactly one <FILE> — literal loop in 2026-12-08-07-validation-rerun.txt)
   REPLAY OK tests/traces/agent_hitl.ztrace
   REPLAY OK tests/traces/builtin_ecosystem.ztrace
   REPLAY OK tests/traces/legacy_sync.ztrace
@@ -20,5 +21,6 @@ $ cargo run --offline -p aitools-cli -- harness replay tests/traces/*.ztrace --a
   REPLAY OK tests/traces/wasm_devtools.ztrace
   replay_ok=6 / 6
 
-$ cargo run --offline -p aitools-cli -- plugin audit plugins/builtin/* examples/plugins/*
+$ for d in plugins/builtin/* examples/plugins/*; do cargo run --offline -q -p aitools-cli -- plugin audit "$d"; done
+  (`plugin audit` accepts exactly one <DIR> — literal loop in 2026-12-08-07-validation-rerun.txt)
   audit_ok=11 / 11  (8 builtin + 3 examples, empty warnings)

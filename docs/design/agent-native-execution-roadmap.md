@@ -100,7 +100,7 @@
 | 独立只读复核新 MCP 实现 | standards pass 未发现 blocking / should-fix；不等于完整协议一致性或安全认证 |
 | 原有 workspace / renderer 结果 | 上一切片为 Rust **453 通过 / 2 失败**、renderer **52 通过**；本轮没有重跑全量 workspace 或 renderer，不将旧证据写成新验证 |
 
-原有两项失败是 `spec_016_r7_tray_quit_signals_only_the_verified_owner` 和 `spec_015_r2_pure_rust_quickjs_node_compat_runs_real_ztools_without_node`，尚未解决。当前仍没有签名原生 Agent 流程、Windows/Linux、新协议完整一致性、真实子进程取消、审计收据、事务回滚或性能达标的新增证据。
+原有两项失败是 `spec_016_r7_tray_quit_signals_only_the_verified_owner` 和 `spec_015_r2_pure_rust_quickjs_node_compat_runs_real_ztools_without_node`，当时尚未解决；两项已在节点 1a / 1b 修复夹具，并在[节点 7 的提交态复跑](../progress/2026-12-08-07-final-validation.md)（`50f6ef3`，507/0/0）中再次确认为 `ok`。当前仍没有签名原生 Agent 流程、Windows/Linux、新协议完整一致性、真实子进程取消、审计收据、事务回滚或性能达标的新增证据。
 
 ## 7. 资料与核实范围
 

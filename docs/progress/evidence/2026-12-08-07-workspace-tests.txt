@@ -1,0 +1,898 @@
+# node 7 raw log · cargo test --workspace on commit 50f6ef3 (2026-12-09 UTC) · exit 0
+# 56 result summaries · 507 passed / 0 failed / 0 ignored
+warning: unused workspace dependency `enigo`
+  --> Cargo.toml:37:1
+   |
+37 | enigo = "0.3"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `enigo`
+warning: unused workspace dependency `xcap`
+  --> Cargo.toml:36:1
+   |
+36 | xcap = "0.3"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `xcap`
+warning: unused field `version` in `workspace.package`
+  --> Cargo.toml:18:1
+   |
+18 | version = "1.0.0"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.version`
+warning: workspace (manifest) generated 3 warnings
+warning: unused dependency `aitools-telemetry`
+ --> crates/aitools-core/Cargo.toml:8:1
+  |
+8 | aitools-telemetry = { path = "../aitools-telemetry" }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `aitools-telemetry`
+warning: `aitools-core` (manifest) generated 1 warning
+warning: unused dependency `hex`
+  --> crates/aitools-js-bridge/Cargo.toml:13:1
+   |
+13 | hex = "0.4"
+   | ^^^^^^^^^^^
+   |
+   = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `hex`
+help: to still use for development builds, move to `dev-dependencies`
+warning: `aitools-js-bridge` (manifest) generated 1 warning
+warning: unused dependency `aitools-telemetry`
+ --> crates/aitools-native/Cargo.toml:8:1
+  |
+8 | aitools-telemetry = { path = "../aitools-telemetry" }
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  |
+  = note: `cargo::unused_dependencies` is set to `warn` by default
+help: consider removing the dependency on `aitools-telemetry`
+help: to still use for development builds, move to `dev-dependencies`
+warning: `aitools-native` (manifest) generated 1 warning
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.57s
+     Running unittests src/lib.rs (target/debug/build/aitools-ai/b24bf075b9c15efd/out/aitools_ai-b24bf075b9c15efd)
+
+running 52 tests
+test approval::tests::spec_007_r7a_registration_drop_removes_only_its_approval ... ok
+test approval::tests::spec_007_r7a_mixed_identity_does_not_consume_either_approval ... ok
+test approval::tests::spec_007_r7a_closed_receiver_is_removed_and_cannot_approve_replacement ... ok
+test approval::tests::spec_007_r7a_duplicate_resolution_is_false ... ok
+test approval::tests::spec_007_r7a_outer_future_drop_cleans_run_and_registration ... ok
+test approval::tests::spec_007_r7a_has_pending_prunes_expired_and_closed_channels ... ok
+test approval::tests::spec_007_r7a_deadline_rejects_at_boundary_without_receiver_drop ... ok
+test approval::tests::spec_007_r7a_rejected_session_does_not_extend_deadline ... ok
+test approval::tests::spec_007_r7a_run_drop_closes_all_its_receivers_only ... ok
+test approval::tests::spec_007_r7a_tier2_session_rejection_preserves_once_approval ... ok
+test approval::tests::spec_007_r7a_same_node_registration_preserves_first_receiver ... ok
+test approval::tests::spec_007_r7a_resolved_old_lease_drop_preserves_new_registration ... ok
+test approval::tests::spec_007_r7a_two_runs_same_node_are_independent ... ok
+test approval::tests::spec_007_r7a_zero_and_overflow_timeouts_fail_closed ... ok
+test approval::tests::spec_007_r7a_stale_resolution_cannot_approve_replacement ... ok
+test broker::tests::spec_007_r3_and_r4_routes_profiles_and_enforces_quotas ... ok
+test context_fusion::json_validation::tests::spec_011_r2a_json_validation_matches_value_deserialization ... ok
+test context_fusion::tests::spec_011_r1_classifies_context_and_returns_top_3_suggestions ... ok
+test approval::tests::spec_007_r7a_concurrent_resolvers_deliver_exactly_once ... ok
+test context_fusion::json_validation::tests::spec_011_r2a_wake_suggestions_preserve_priority_and_fallback ... ok
+test context_fusion::tests::spec_016_r5_context_envelope_aligns_with_sdk_and_legacy_aliases ... ok
+test hitl::tests::spec_007_r7_three_tier_hitl_policy_guard ... ok
+test launcher::tests::launcher_hit_wire_optional_fields_skip_when_none_and_roundtrip_when_set ... ok
+test launcher::tests::spec_007_r1_and_r2_fast_path_and_agent_promotion ... ok
+test broker::tests::spec_016_r6_broker_streams_live_sse_and_falls_back_when_unconfigured ... ok
+test planner::identity_tests::spec_011_r5c_agent_events_and_result_share_one_run_identity ... ok
+test planner::identity_tests::spec_011_r5c_cancelling_a_run_future_releases_only_its_card ... ok
+test planner::identity_tests::spec_011_r5c_suspension_needs_all_four_identities ... ok
+test planner::identity_tests::spec_011_r5c_two_runs_same_node_are_isolated ... ok
+test planner::terminal_tests::spec_011_r5a_first_error_cancels_pending_and_skips_descendants ... ok
+test planner::terminal_tests::spec_011_r5a_same_batch_success_survives_independent_denial ... ok
+test planner::terminal_tests::spec_011_r5a_sibling_error_interrupts_hitl_wait ... ok
+test planner::terminal_tests::spec_011_r5a_hitl_approvals_remain_serial ... ok
+test planner::terminal_tests::spec_011_r5a_second_error_does_not_replace_first ... ok
+test planner::terminal_tests::spec_011_r5b_duplicate_ids_rejected_before_execution ... ok
+test planner::terminal_tests::spec_011_r5b_empty_ids_rejected_before_execution ... ok
+test mcp_client::tests::spec_013_r1_parses_mcp_servers_json_and_registers_tier2_tools ... ok
+test planner::tests::spec_011_r2_executes_parallel_dag_and_suspends_on_hitl ... ok
+test planner::tests::spec_011_r3_and_r4_enforces_bounds_and_interpolates_jsonpath ... ok
+test planner::terminal_tests::spec_011_r5b_panic_has_exact_node_and_unique_terminal ... ok
+test clip_sync::tests::spec_018_r11_sync_is_off_by_default_and_refuses_clips ... ok
+test planner::tests::spec_011_r5_deny_marks_step_failed_and_skips_dependents ... ok
+test planner::tests::spec_011_r5_completed_safe_result_survives_later_denial ... ok
+test planner::tests::spec_011_r5_hitl_event_carries_confirmation_timeout ... ok
+test planner::tests::spec_011_r5_timeout_marks_step_failed ... ok
+test planner::tests::spec_016_r6_agent_prompt_enforces_tier2_per_call_and_streams_events ... ok
+test stream::tests::spec_007_r3_parses_streaming_sse_tokens_and_tool_calls ... ok
+test skills::tests::spec_009_r5_parses_skill_md_and_caps_at_4000_tokens ... ok
+test registry::tests::spec_007_r5_and_r6_unifies_tiers_and_filters_top_10 ... ok
+test clip_sync::tests::spec_018_r11_pinning_a_relayed_entry_in_the_plugin_never_echoes_it_back ... ok
+test clip_sync::tests::spec_018_r11_merges_mobile_entries_returns_desktop_entries_and_filters_secrets ... ok
+test planner::terminal_tests::spec_011_r5b_settlement_uses_one_budget_and_reports_unknown_effects ... ok
+
+test result: ok. 52 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.14s
+
+     Running tests/launcher_image_label.rs (target/debug/build/aitools-ai/f3e2d16da37b20d8/out/launcher_image_label-f3e2d16da37b20d8)
+
+running 1 test
+test spec_005_r4b_image_hits_use_the_typed_command_label ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/launcher_view.rs (target/debug/build/aitools-ai/bbc6721893c2bea1/out/launcher_view-bbc6721893c2bea1)
+
+running 2 tests
+test spec_017_r3i_empty_unicode_and_identity_preservation ... ok
+test spec_017_r3i_matches_shared_renderer_fixtures ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/relay_context.rs (target/debug/build/aitools-ai/bd639b11028e14e9/out/relay_context-bd639b11028e14e9)
+
+running 2 tests
+test spec_018_r5_inbox_receives_items_and_syncs_clips_over_loopback ... ok
+test spec_018_r5_maps_text_and_image_items_to_context_envelopes ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/build/aitools-cli/4ea117246c3e2faf/out/aitools_cli-4ea117246c3e2faf)
+
+running 29 tests
+test collab_activity::tests::spec_018_r2_north_star_counts_desktop_active_accounts_only ... ok
+test collab_activity::tests::spec_018_r2_peer_tag_is_stable_short_and_not_the_key ... ok
+test collab_activity::tests::spec_018_r2_groups_distinct_phones_by_iso_week ... ok
+test legacy_import::packages::tests::spec_012_r7_zip_copy_failure_after_partial_write_cleans_only_owned_target ... ok
+test legacy_import::asar::tests::spec_012_r7_zpx_copy_failure_cleans_only_owned_destination ... ok
+test legacy_import::packages::tests::spec_012_r7_zip_implicit_parents_count_toward_bounds ... ok
+test legacy_import::asar::tests::spec_012_r5a_copy_failure_cleans_only_owned_destination ... ok
+test legacy_import::packages::tests::spec_012_r7_package_budgets_and_aggregate_collection ... ok
+test legacy_import::packages::tests::spec_012_r7_package_source_change_rechecked_and_owned_output_cleaned ... ok
+test legacy_import::packages::tests::spec_012_r7_bounded_decoders_measure_output_and_consumption ... ok
+test legacy_import::tests::spec_012_r5_bounds_tree_and_collection_entry_counts ... ok
+test legacy_import::tests::spec_012_r5_bounds_aggregate_collection_bytes_and_manifest_size ... ok
+test legacy_import::tests::spec_012_r5_rechecks_source_metadata_and_open_file_identity ... ok
+test tests::spec_008_builtin_plugins_pass_audit_and_classification ... ok
+test tests::spec_009_r3_mcp_server_lists_and_enforces_hitl ... ok
+test legacy_import::tests::spec_012_r5_copy_failure_cleans_only_its_own_partial_destination ... ok
+test legacy_import::asar::tests::spec_012_r5a_rechecks_archive_sidecar_files_and_directory_identity ... ok
+test tests::spec_012_benchmark_plugins_pass_audit ... ok
+test tests::spec_013_r5_replays_all_golden_ztrace_fixtures ... ok
+test tests::spec_009_r7_ztrace_replay_catches_anomalies ... ok
+test tests::spec_017_r5_builtin_plugins_csp_clean_styled_and_auditable ... ok
+test tests::spec_015_r2b_doctor_reports_preload_tier_and_node_compat_gaps ... ok
+test tests::spec_028_r6_doctor_export_errors_emits_agent_package ... ok
+test tests::spec_012_r2_migrates_legacy_plugin_and_detects_node_deps ... ok
+test tests::spec_009_r1_init_audit_and_deterministic_pack ... ok
+test tests::spec_009_r1_atp_pack_does_not_preserve_exec_bits_empty_directories_or_links ... ok
+test offline_migration::generation::tests::spec_012_r6_external_edit_during_preparation_preserves_active_pointer ... ok
+test offline_migration::generation::tests::spec_012_r6_preparation_failure_preserves_current_and_cleans_only_owned_stage ... ok
+test offline_migration::generation::tests::spec_012_r6_tampered_staging_never_becomes_a_generation ... ok
+
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+
+     Running unittests src/main.rs (target/debug/build/aitools-cli/836e627ec0149b99/out/aitools-836e627ec0149b99)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/legacy_api_review.rs (target/debug/build/aitools-cli/80072c87504c1127/out/legacy_api_review-80072c87504c1127)
+
+running 4 tests
+test spec_012_r9_does_not_detect_destructuring_aliasing_or_dynamic_access ... ok
+test spec_012_r9_reports_static_frozen_global_usage_without_executing ... ok
+test spec_012_r9_reviews_zip_and_asar_entrypoints ... ok
+test spec_012_r9_unscanned_entrypoints_are_risks_not_refusals ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/legacy_asar.rs (target/debug/build/aitools-cli/ff0797d657f2635f/out/legacy_asar-ff0797d657f2635f)
+
+running 13 tests
+test spec_012_r5a_malformed_integrity_and_nonzero_pickle_padding ... ok
+test spec_012_r5a_packed_integrity_dual_manifests_and_active_entrypoints ... ok
+test spec_012_r5a_pickle_bounds_truncation_and_shared_packed_ranges ... ok
+test spec_012_r5a_official_asar_4_1_0_independent_fixture ... ok
+test spec_012_r5a_packed_preload_native_and_unpacked_manifest ... ok
+test spec_012_r5a_rejects_case_aliases_of_reserved_v2_manifest ... ok
+test spec_012_r5a_malicious_headers_paths_links_overflow_and_duplicate_keys ... ok
+test spec_012_r5a_pair_resolution_collection_dedup_orphan_and_overlap ... ok
+test spec_012_r5a_read_only_sources_and_sidecar_executable_bits ... ok
+test spec_012_r5a_packed_and_unpacked_import_preserves_content_and_review_boundaries ... ok
+test spec_012_r5a_sidecar_symlink_roots_parents_and_special_files ... ok
+test spec_012_r5a_sidecar_missing_size_integrity_blocks_and_extras_fail_closed ... ok
+test spec_012_r5a_bounds_manifest_total_entries_depth_and_pickle_structure ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.15s
+
+     Running tests/legacy_import.rs (target/debug/build/aitools-cli/589d43afe8cf46e3/out/legacy_import-589d43afe8cf46e3)
+
+running 15 tests
+test spec_012_r5_preserves_local_dot_paths_and_bom_manifest ... ok
+test spec_012_r5_rejects_dual_manifests_and_missing_entrypoints ... ok
+test spec_012_r5_existing_destination_is_never_overwritten ... ok
+test spec_012_r5_native_addons_warn_without_executing_or_reading_user_databases ... ok
+test spec_012_r5_rejects_overlapping_and_missing_parent_destinations ... ok
+test spec_012_r5a_inactive_development_url_warns_but_active_url_is_refused ... ok
+test spec_012_r5_bounds_total_bytes_and_depth_before_creating_destination ... ok
+test spec_012_r7a_unknown_input_diagnostic_is_format_neutral ... ok
+test spec_012_r5_preserves_source_hashes_and_both_alias_fixtures_load_as_v1 ... ok
+test spec_012_r5_rejects_symlinks_special_files_and_canonical_destination_aliases ... ok
+test spec_012_r7b_cli_same_source_symlink_directory_refusal_and_atp_materialization ... ok
+test spec_012_r5_reports_all_archives_unknowns_and_bad_manifests ... ok
+test spec_012_r7b_cli_same_source_directory_and_atp_metadata ... ok
+test spec_012_r7a_upx_upxs_case_insensitive_refusal ... ok
+test spec_012_r5_rejects_escaping_missing_and_development_entrypoints ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.68s
+
+     Running tests/legacy_manifest_advisories.rs (target/debug/build/aitools-cli/95581114bc448001/out/legacy_manifest_advisories-95581114bc448001)
+
+running 4 tests
+test spec_012_r11_advisories_are_bounded_and_sorted ... ok
+test spec_012_r11_reports_ignored_keys_dropped_description_and_default_differences ... ok
+test spec_012_r11_advisories_apply_to_packages_and_stay_quiet_when_nothing_degrades ... ok
+test spec_012_r11_fixable_refusals_and_errors_state_the_required_action ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/legacy_manifest_name.rs (target/debug/build/aitools-cli/3aa5b316f959fe96/out/legacy_manifest_name-3aa5b316f959fe96)
+
+running 2 tests
+test spec_012_r10_missing_name_is_refused_with_an_actionable_diagnostic ... ok
+test spec_012_r10_null_name_and_named_manifests_keep_their_existing_outcomes ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/legacy_ztools_packages.rs (target/debug/build/aitools-cli/4995a2cc10a71694/out/legacy_ztools_packages-4995a2cc10a71694)
+
+running 16 tests
+test spec_012_r7_existing_target_overlap_and_unsupported_extensions ... ok
+test spec_012_r7_packages_readonly_input_and_symlink_roots ... ok
+test spec_012_r7_official_asar_node_zlib_independent_fixtures ... ok
+test spec_012_r7_atp_pack_readonly_preflight_and_safe_import ... ok
+test spec_012_r7_zip_rejects_link_extras_reparse_and_device_attributes ... ok
+test spec_012_r7_zip_crc_lengths_flags_multidisk_zip64_truncation ... ok
+test spec_012_r7_atp_pack_manifest_must_match_archive_exactly ... ok
+test spec_012_r7_zpx_brotli_gzip_readonly_roundtrip ... ok
+test spec_012_r7_zip_duplicates_case_parent_reserved_and_unsafe_paths ... ok
+test spec_012_r7_reserved_device_aliases_across_zip_zpx_asar ... ok
+test spec_012_r7_zpx_shared_asar_paths_ranges_and_integrity ... ok
+test spec_012_r7a_upx_upxs_do_not_sniff_supported_containers ... ok
+test spec_012_r7_zip_stored_deflate_directories_native_unpack_readback ... ok
+test spec_012_r7_zpx_truncated_trailing_multistream_and_external_refused ... ok
+test spec_012_r7_zip_observed_stream_eof_crc_and_bomb_bounds ... ok
+test spec_012_r7_zpx_actual_264_mib_bomb_and_header_bounds ... ok
+
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.44s
+
+     Running tests/mcp_execution.rs (target/debug/build/aitools-cli/2bc51115a3770d31/out/mcp_execution-2bc51115a3770d31)
+
+running 5 tests
+test spec_009_r3a_caller_cannot_self_approve ... ok
+test spec_009_r3a_unimplemented_tools_never_report_success ... ok
+test spec_009_r3a_catalog_and_execution_match ... ok
+test spec_009_r3a_stdio_executes_real_offline_tools ... ok
+test spec_009_r3a_validates_arguments_and_limits ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/migration_cli.rs (target/debug/build/aitools-cli/3887c72b6c67f241/out/migration_cli-3887c72b6c67f241)
+
+running 4 tests
+test spec_012_r6_cli_exposes_rehearsal_not_live_profile_migration ... ok
+test spec_012_r6_cli_requires_explicit_paths_and_expectations ... ok
+test spec_012_r6_cli_rejects_selected_sandbox_symlink_with_dot_suffix ... ok
+test spec_012_r6_cli_export_preview_apply_and_rollback_roundtrip ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.26s
+
+     Running tests/offline_migration.rs (target/debug/build/aitools-cli/53b95679fca48ba8/out/offline_migration-53b95679fca48ba8)
+
+running 6 tests
+test spec_012_r6_rejects_unknown_duplicates_credentials_and_bounds_without_leaks ... ok
+test spec_012_r6_rejects_symlinks_and_overlapping_bundle ... ok
+test spec_012_r6_bundle_checksums_counts_and_exclusive_output ... ok
+test spec_012_r6_roundtrip_preview_backup_rollback_and_local_revisions ... ok
+test spec_012_r6_conflicts_stale_target_binding_and_idempotency ... ok
+test spec_012_r6_locks_tampered_current_backup_db_and_foreign_files ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.15s
+
+     Running tests/offline_migration_boundaries.rs (target/debug/build/aitools-cli/773a8b97e17a8145/out/offline_migration_boundaries-773a8b97e17a8145)
+
+running 7 tests
+test spec_012_r6_rejects_duplicate_attachment_mapping_members_and_unknown_record_fields ... ok
+test spec_012_r6_rejects_item_counts_input_bytes_attachment_bytes_and_invalid_ids ... ok
+test spec_012_r6_no_payload_in_reports_or_errors_and_no_preview_timestamp_changes ... ok
+test spec_012_r6_mapping_conflicts_and_stale_rollback_preserve_current ... ok
+test spec_012_r6_rejects_special_inputs_and_all_managed_symlinks ... ok
+test spec_012_r6_merges_independent_sources_retains_values_and_revision_provenance ... ok
+test spec_012_r6_exact_record_budget_roundtrips_and_changed_bundle_invalidates_preview ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.58s
+
+     Running tests/relay_clip_sync.rs (target/debug/build/aitools-cli/04af920d690d2993/out/relay_clip_sync-04af920d690d2993)
+
+running 2 tests
+test spec_018_r11_relay_serve_without_clip_db_rejects_clips ... ok
+test spec_018_r11_relay_serve_syncs_clipboard_history_lmdb_both_ways ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+
+     Running tests/relay_serve.rs (target/debug/build/aitools-cli/2400e0c8f6236796/out/relay_serve-2400e0c8f6236796)
+
+running 3 tests
+test spec_018_r5_8_relay_serve_refuses_a_public_advertised_host ... ok
+test spec_018_r5_3_secret_pin_store_round_trips_pins_through_the_secret_store ... ok
+test spec_018_r5_8_relay_serve_pairs_maps_envelopes_and_refuses_unpaired_phones ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running tests/ztools_export.rs (target/debug/build/aitools-cli/b34f5fc3a31d8c5c/out/ztools_export-b34f5fc3a31d8c5c)
+
+running 15 tests
+test spec_012_r8_protects_existing_outputs_and_sources ... ok
+test spec_012_r8_empty_selection_and_theme_only_omission_counts ... ok
+test spec_012_r8_refuses_leaf_links_special_files_and_allows_canonical_parent ... ok
+test spec_012_r8_refuses_system_metadata_attachment_stubs_and_metadata_only_exports ... ok
+test spec_012_r8_host_requires_exact_envelope_and_selected_theme ... ok
+test spec_012_r8_rejects_duplicate_json_at_all_levels_and_malformed_input ... ok
+test spec_012_r8_rejects_sensitive_ids_and_nested_keys_without_values ... ok
+test spec_012_r8_rejects_namespace_mismatch_and_invalid_mappings_before_raw_reads ... ok
+test spec_012_r8_retains_r6_stored_size_and_nesting_limits ... ok
+test spec_012_r8_refuses_nonportable_paths_and_duplicate_or_self_references ... ok
+test spec_012_r8_requires_valid_revision_for_plugin_and_host ... ok
+test spec_012_r8_requires_exact_selection_schema_and_all_properties ... ok
+test spec_012_r8_preserves_documents_dbstorage_theme_namespaces_and_r6_flow ... ok
+test spec_012_r8_bounds_raw_selection_and_combined_input_bytes ... ok
+test spec_012_r8_bounds_total_records_and_mappings_before_opening_inputs ... ok
+
+test result: ok. 15 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.92s
+
+     Running tests/ztools_migration_cli.rs (target/debug/build/aitools-cli/ed0b2f4ccc828e6e/out/ztools_migration_cli-ed0b2f4ccc828e6e)
+
+running 5 tests
+test spec_012_r8_cli_requires_explicit_selection_and_output ... ok
+test spec_012_r8_cli_refuses_both_cross_development_mappings ... ok
+test spec_012_r8_cli_refuses_native_attachment_and_preserves_existing_output ... ok
+test spec_012_r8_cli_preserves_native_f64_bits_through_export_and_database ... ok
+test spec_012_r8_cli_native_export_sandbox_backup_rollback_and_readback ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.27s
+
+     Running unittests src/lib.rs (target/debug/build/aitools-core/c77620c7a9de808d/out/aitools_core-c77620c7a9de808d)
+
+running 11 tests
+test matcher::tests::spec_005_r1_pinyin_initials_and_full_coverage ... ok
+test storage::tests::spec_002_r4_validates_sync_caller_webview_label ... ok
+test models::tests::decode_manifest_bytes_table_and_error_variants ... ok
+test matcher::index::tests::spec_017_r3_feature_entry_carries_optional_icon_into_feature_meta ... ok
+test matcher::index::tests::spec_005_r2_hybrid_search_ranks_exact_prefix_pinyin_and_fuzzy ... ok
+test matcher::index::tests::spec_005_r3_typed_regex_index_matches_color_hex ... ok
+test matcher::literal_alias::tests::spec_005_r2a_literal_completion_uses_only_indexed_aliases ... ok
+test storage::tests::spec_002_r2_enforces_budgets_and_rejects_bulk_duplicates ... ok
+test storage::tests::spec_011_r3_persists_agent_memory_and_workflow_macros ... ok
+test storage::tests::spec_002_r1_atomic_revision_conflict_and_cascade ... ok
+test storage::tests::spec_016_r5_document_flat_and_envelope_reconcile ... ok
+
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/parity.rs (target/debug/build/aitools-core/5eea9f7bad841f6d/out/parity-5eea9f7bad841f6d)
+
+running 5 tests
+test spec_003_r1_ztools_manifest_quirks_parse_cleanly ... ok
+test spec_015_r1_loads_unmodified_ztools_plugin_dir ... ok
+test spec_005_r4_ztools_media_contract_parity ... ok
+test spec_005_r3_ztools_typed_text_contract_parity ... ok
+test spec_005_r4a_ztools_file_regex_uses_ascii_digit_classes ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/shared_subset.rs (target/debug/build/aitools-core/f9dfae1c7ff7339e/out/shared_subset-f9dfae1c7ff7339e)
+
+running 1 test
+test spec_018_r4_pinyin_and_manifest_available_in_shared_subset ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/targets.rs (target/debug/build/aitools-core/08386e11bc6d45cf/out/targets-08386e11bc6d45cf)
+
+running 4 tests
+test spec_003_r4_omitted_targets_default_to_desktop_only ... ok
+test spec_003_r4_mobile_target_requires_valid_host_tool_id ... ok
+test spec_003_r4_rejects_empty_duplicate_unknown_and_dangling ... ok
+test spec_003_r4_builtin_manifests_follow_spec_018_grading ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/aitools-desktop/0f8456fddb3cc33d/out/aitools_desktop_lib-0f8456fddb3cc33d)
+
+running 14 tests
+test tests::spec_016_r3_resize_clamp_and_wake_origin_positioning ... ok
+test full_launcher::tests::spec_016_r7_full_launcher_exits_when_hidden_without_guests ... ok
+test tests::spec_006_r1_and_r2_capabilities_isolate_plugins ... ok
+test tests::spec_016_r4_guest_sandbox_blocks_privileged_commands_and_enforces_labels ... ok
+test wake_channel::tests::spec_006_r4a_failed_channel_is_detached ... ok
+test wake_channel::tests::spec_006_r4a_only_main_registers_before_hydration ... ok
+test tests::spec_017_r2_launcher_aria_keymap_and_ime_composition_guard ... ok
+test wake_channel::tests::spec_006_r4a_replays_only_latest_pending_wake ... ok
+test tests::spec_017_r4_design_tokens_contrast_theme_cascade_and_mark_scale ... ok
+test tests::spec_017_r1_window_sizing_drag_capabilities_and_dsh_route ... ok
+test tests::spec_016_r3_pre_focus_context_tray_and_focus_hide_guard ... ok
+test tests::spec_017_r3_enriched_launcher_hit_list_mode_and_tier2_hitl_contract ... ok
+test tests::spec_016_r1_appdata_lmdb_persists_and_indexes_apps_and_plugins ... ok
+test full_launcher::tests::spec_016_r7_tray_quit_signals_only_the_verified_owner ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.06s
+
+     Running unittests src/main.rs (target/debug/build/aitools-desktop/1dcb16a17750b001/out/aitools_desktop-1dcb16a17750b001)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/lib.rs (target/debug/build/aitools-js-bridge/61779e3baf6b98b9/out/aitools_js_bridge-61779e3baf6b98b9)
+
+running 6 tests
+test rust_node_compat::tests::md5_and_sha1_match_rfc_vectors ... ok
+test lazy_worker::tests::spec_008_r2_skips_quickjs_without_preload ... ok
+test rust_node_compat::tests::parses_multi_nic_ifconfig_and_ip_addr_outputs ... ok
+test node_runtime::tests::resolve_node_ignores_relative_path_entries_and_finds_nvm_default ... ok
+test lazy_worker::tests::spec_008_r1_triple_global_aliasing_is_identical_and_frozen ... ok
+test callback_proxy::tests::spec_004_r1_and_r2_callback_table_proxies_exports_and_streams_set_list ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running tests/abortable_fetch.rs (target/debug/build/aitools-js-bridge/fa80f54912c8a5b1/out/abortable_fetch-fa80f54912c8a5b1)
+
+running 3 tests
+test spec_015_r2a_preload_fetch_bounds_outstanding_replies ... ok
+test spec_015_r2a_preload_fetch_supports_abort_controller_and_host_gate ... ok
+test spec_015_r2a_preload_timer_aborts_while_host_request_is_pending ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.04s
+
+     Running tests/list_dispatch_tags.rs (target/debug/build/aitools-js-bridge/cef949295a68f5b9/out/list_dispatch_tags-cef949295a68f5b9)
+
+running 2 tests
+test spec_004_r2b_quickjs_tier_tags_pushes_with_their_dispatch ... ok
+test spec_004_r2b_node_tier_tags_pushes_with_their_dispatch ... ok
+
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running tests/node_shutdown.rs (target/debug/build/aitools-js-bridge/26d8a17562d029e5/out/node_shutdown-26d8a17562d029e5)
+
+running 3 tests
+test spec_015_r2c_out_plugin_kill_from_the_preload_tears_down_without_self_join ... ok
+test spec_015_r2c_graceful_shutdown_does_not_wait_for_an_in_flight_call ... ok
+test spec_015_r2c_shutdown_is_not_held_by_a_descendant_holding_the_protocol_pipe ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.61s
+
+     Running tests/spec_015_ztools_parity.rs (target/debug/build/aitools-js-bridge/9b0e1d9c5cc655f8/out/spec_015_ztools_parity-9b0e1d9c5cc655f8)
+
+running 13 tests
+test spec_015_r4_webview_shim_sync_call_and_preload_proxy ... ok
+test spec_015_r5_sync_protocol_db_all_ops_attachments_and_promises ... ok
+test spec_015_r6_ztools_lifecycle_os_clipboard_shell_window_and_ai_apis ... ok
+test spec_015_r6d_async_file_icon_matches_the_sync_icon ... ok
+test spec_015_r2_and_r6_regressions_module_paths_64mb_heap_error_payload_nics_and_shim ... ok
+test spec_015_r1_zero_mod_upstream_sha256_unchanged ... ok
+test spec_015_r3_node_preload_list_mode_enter_search_select_and_invoke ... ok
+test spec_015_r6e_find_in_page_fails_explicitly_instead_of_returning_false ... ok
+test spec_015_r6i_clipboard_shell_and_dev_answers_use_official_types ... ok
+test spec_016_r4b_unavailable_members_are_structured_and_complete ... ok
+test spec_015_r2_pure_rust_quickjs_node_compat_runs_real_ztools_without_node ... ok
+test spec_015_r2_node_compat_gap_fallback_and_pure_rust_only_mode ... ok
+test spec_015_r2_node_preload_spawns_commonjs_with_electron_and_globals ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.19s
+
+     Running tests/webassembly_gap.rs (target/debug/build/aitools-js-bridge/fb774e85dbf1f9f1/out/webassembly_gap-fb774e85dbf1f9f1)
+
+running 3 tests
+test spec_015_r2b_caught_webassembly_access_still_reports_a_gap ... ok
+test spec_015_r2b_webassembly_gap_promotes_to_node_and_answers ... ok
+test spec_015_r2b_node_fetch_serves_plugin_files_like_the_page ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+
+     Running unittests src/lib.rs (target/debug/build/aitools-native/b14079e78e7d0f8d/out/aitools_native-b14079e78e7d0f8d)
+
+running 37 tests
+test context::tests::spec_001_r1_captures_pre_focus_context_and_chips ... ok
+test display::tests::spec_015_r6f_display_selection_and_conversions_are_pure_and_invertible ... ok
+test hotkey::tests::spec_001_r2_double_tap_timing_and_rollback_safety ... ok
+test file_icon::tests::spec_015_r6g_file_icon_requests_classify_path_extension_and_folder ... ok
+test file_icon::tests::spec_015_r6g_file_icon_cache_key_tracks_path_identity ... ok
+test hotkey::tests::spec_001_r3_validates_hotkey_labels ... ok
+test app_catalog::tests::spec_001_r4_bounded_catalog_discovers_apps_and_respects_caps ... ok
+test app_catalog::tests::spec_016_r1_reads_macos_info_plist_aliases_and_bundle_id ... ok
+test icon_analysis::tests::corrupt_bytes_and_empty_inputs_return_default_without_panic ... ok
+test icon_analysis::tests::heuristic_thresholds_enforce_strict_boundaries ... ok
+test icon_analysis::tests::dark_monochrome_png_needs_adaptation_and_is_dark ... ok
+test launcher_focus::tests::spec_016_r3_external_pointer_drag_defers_blur_and_respects_guards ... ok
+test icon_analysis::tests::gradient_icon_does_not_need_adaptation ... ok
+test app_catalog::tests::spec_016_r1_resolves_app_icon_and_prioritizes_nontemplate ... ok
+test launcher_image::tests::spec_017_r3c_preview_limits_match_host ... ok
+test icon_analysis::tests::full_bleed_opaque_square_does_not_need_adaptation ... ok
+test icon_analysis::tests::light_monochrome_png_needs_adaptation_and_is_not_dark ... ok
+test live_context::tests::spec_016_r3a_ax_queries_stay_bound_to_the_original_frontmost_app ... ok
+test macos_ax_snapshot::tests::spec_016_r3b_batches_same_object_without_losing_context ... ok
+test macos_ax_snapshot::tests::spec_016_r3b_partial_and_rejected_batches_preserve_slot_semantics ... ok
+test live_context::tests::spec_016_r3d_wake_reads_clipboard_before_ax_capture_returns ... ok
+test macos_ax_snapshot::tests::spec_016_r3c_ax_never_dispatches_without_a_positive_configured_timeout ... ok
+test macos_ax_snapshot::tests::spec_016_r3c_direct_queries_keep_the_previous_timeout_policy ... ok
+test macos_ax_snapshot::tests::spec_016_r3c_ax_fallback_stops_at_the_shared_deadline ... ok
+test macos_application_action::tests::spec_016_native_app_launch_revalidates_catalog_identity ... ok
+test icon_analysis::tests::sampling_step_path_and_data_url_work_consistently ... ok
+test macos_launcher_paste::tests::spec_016_r2e_native_paste_preserves_mixed_file_order ... ok
+test secrets::tests::spec_001_r5_secret_store_isolates_and_deletes_credentials ... ok
+test vibrancy::tests::spec_017_r1_vibrancy_symbol_compiles_safely ... ok
+test wake_selection::spec_001_r1a_selection_only_returns_bounded_ax_text ... ok
+test macos_launcher_paste::tests::spec_016_r2e_native_paste_preserves_precedence_and_generation ... ok
+test macos_copied_files::tests::spec_015_r6_copied_files_use_ordered_local_file_urls ... ok
+test macos_launcher_paste::tests::spec_016_r2e_native_paste_validates_and_converts_images ... ok
+test context::tests::spec_016_r3_live_context_and_clipboard_media_helpers ... ok
+test live_context::tests::spec_010_r1a_records_unbudgeted_wake_phases_without_content ... ok
+test app_catalog::tests::spec_016_r1_render_app_icon_png_128_produces_valid_png ... ok
+test launcher_image::tests::spec_016_r2c_rejects_invalid_or_oversized_images ... ok
+
+test result: ok. 37 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.17s
+
+     Running unittests src/lib.rs (target/debug/build/aitools-relay/e90431f257ce6da2/out/aitools_relay-e90431f257ce6da2)
+
+running 12 tests
+test counters::tests::spec_018_r2_activity_is_counted_apart_from_drops ... ok
+test image_meta::tests::spec_018_r5_detects_jpeg_exif_and_png_exif_chunks ... ok
+test message::tests::spec_018_r11_clip_batch_validation ... ok
+test message::tests::spec_018_r5_message_wire_format_rejects_unknown_types_and_fields ... ok
+test pairing::tests::spec_018_r5_qr_round_trips_and_rejects_bad_input ... ok
+test clip::tests::spec_018_r11_dedupes_orders_caps_and_never_echoes ... ok
+test pairing::tests::spec_018_r5_token_is_single_use_expires_and_is_revoked_by_reissue ... ok
+test sensitive::tests::spec_018_r11_flags_credentials_and_keeps_ordinary_text ... ok
+test keys::tests::spec_018_r5_derived_public_matches_snow_and_secret_round_trips ... ok
+test session::tests::spec_018_r5_tampered_frame_fails_and_oversized_length_is_rejected_before_alloc ... ok
+test session::tests::spec_018_r5_multi_frame_round_trip_and_replay_is_rejected ... ok
+test message::tests::spec_018_r5_item_validation_rules ... ok
+
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+
+     Running tests/loopback.rs (target/debug/build/aitools-relay/27a27da6ead2caee/out/loopback-27a27da6ead2caee)
+
+running 8 tests
+test spec_018_r5_bind_policy_refuses_unspecified_and_public_addresses ... ok
+test spec_018_r5_source_tool_rules_match_aitools_core ... ok
+test spec_018_r5_invalid_items_are_rejected_before_and_after_the_wire ... ok
+test spec_018_r11_clipboard_history_converges_both_ways_without_echo ... ok
+test spec_018_r5_replayed_frame_closes_session_and_is_counted ... ok
+test spec_018_r5_unpaired_and_revoked_reconnects_are_refused ... ok
+test spec_018_r5_pair_send_reconnect_and_reject_over_loopback ... ok
+test spec_018_r5_wrong_reused_or_expired_token_and_key_mismatch_fail ... ok
+
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+
+     Running unittests src/lib.rs (target/debug/build/aitools-telemetry/171807057d81c401/out/aitools_telemetry-171807057d81c401)
+
+running 18 tests
+test errors::tests::spec_028_r6_parse_since_accepts_minutes_hours_days_and_rejects_garbage ... ok
+test errors::tests::spec_028_r2_event_has_required_fields_and_stable_redacted_fingerprint ... ok
+test errors::tests::spec_028_r4_daily_file_size_cap_drops_overflow_instead_of_growing ... ok
+test errors::tests::spec_028_r4_rate_limit_and_size_cap_keep_the_spool_bounded ... ok
+test errors::tests::spec_028_r6_export_groups_by_fingerprint_with_repair_hints ... ok
+test errors::tests::spec_028_r5_sink_is_optional_and_failure_keeps_the_offline_spool ... ok
+test tests::spec_010_r1_strictly_increasing_seq_order ... ok
+test tests::spec_014_r2_analyzes_span_percentiles_and_slow_plugins ... ok
+test tests::spec_010_r5_redacts_secrets_and_clipboard ... ok
+test tests::spec_010_r1_info_records_flush_immediately_to_jsonl_without_error ... ok
+test tests::spec_010_r6_exports_chronological_timeline_and_zip_bundle ... ok
+test wake_write_tests::spec_010_r2a_wake_close_does_not_wait_for_the_writer ... ok
+test tests::spec_014_r3_imports_diag_zip_to_ztrace ... ok
+test errors::tests::spec_028_r3_redaction_removes_paths_users_hosts_urls_and_email ... ok
+test tests::spec_014_r2_enriches_perf_anomaly_fields ... ok
+test wake_write_tests::spec_010_r2a_wake_queue_overflow_is_counted_and_flush_drains ... ok
+test errors::tests::spec_028_r1_disabled_config_creates_no_spool_and_accepts_nothing ... ok
+test wake_write_tests::spec_010_r4_panic_hook_drains_or_defers_to_previous_hook ... ok
+
+test result: ok. 18 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.07s
+
+     Running unittests src/lib.rs (target/debug/build/aitools-toolkit/1885ee893d6eb47e/out/aitools_toolkit-1885ee893d6eb47e)
+
+running 17 tests
+test civil::tests::civil_round_trip_and_iso_extremes ... ok
+test abi::tests::spec_018_r13_buffers_carry_request_and_output ... ok
+test codec::tests::round_trips_and_rejects ... ok
+test convert::tests::iso_validation ... ok
+test convert::tests::epoch_units_and_range ... ok
+test abi::tests::spec_018_r13_frames_round_trip_and_reject_malformed_input ... ok
+test convert::tests::length_rounding ... ok
+test dispatch::tests::spec_018_r13_dispatch_maps_modes_units_and_arity ... ok
+test js::tests::number_to_string_follows_ecmascript ... ok
+test js::tests::trim_matches_ecmascript_set ... ok
+test json::tests::preserves_numbers_duplicates_and_empty_containers ... ok
+test js::tests::round_significant_breaks_exact_ties_away_from_zero ... ok
+test json::tests::rejects_invalid_json ... ok
+test rmb::tests::renders_reference_examples ... ok
+test text::tests::jwt_decodes_header_and_payload_only ... ok
+test text::tests::input_limits_follow_trimmed_utf8_bytes ... ok
+test json::tests::deep_nesting_validates_without_recursion_and_hits_output_cap ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.07s
+
+     Running tests/ts_parity.rs (target/debug/build/aitools-toolkit/91aae4acbd64d5fc/out/ts_parity-91aae4acbd64d5fc)
+
+running 1 test
+test spec_018_r9_toolkit_matches_tbox_typescript_reference ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.40s
+
+     Running unittests src/lib.rs (target/debug/build/aitools-wasm-host/173504db633f2e85/out/aitools_wasm_host-173504db633f2e85)
+
+running 4 tests
+test string_abi::tests::spec_018_r13_host_frames_fields_and_caps_request_size ... ok
+test tests::spec_012_r3_instantiates_devtools_benchmark_wasm_plugin ... ok
+test tests::spec_008_r3_enforces_64mb_memory_and_fuel_caps ... ok
+test tests::spec_012_r3_executes_builtin_wasm_plugins ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.66s
+
+     Running tests/builtin_string_abi.rs (target/debug/build/aitools-wasm-host/8b2fab51a18a0e76/out/builtin_string_abi-8b2fab51a18a0e76)
+
+running 4 tests
+test spec_018_r13_builtin_wasm_codec_and_tool_boundaries ... ok
+test spec_018_r13_string_calls_stay_inside_quotas ... ok
+test spec_018_r13_builtin_wasm_replays_the_tbox_reference_fixture ... ok
+test spec_018_r13_default_fuel_traps_cleanly_on_oversized_json ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 4.04s
+
+     Running unittests src/lib.rs (target/debug/build/tauri-plugin-aitools/755f473a66d8d46e/out/tauri_plugin_aitools-755f473a66d8d46e)
+
+running 147 tests
+test companion_native_text::tests::spec_016_native_text_projects_bounded_plain_messages ... ok
+test companion_text_launch::tests::spec_016_companion_html_alias_refuses_implicit_and_stale_commands ... ok
+test companion_native_text::regex_tests::spec_016_native_regex_revalidates_declared_match_and_exact_payload ... ok
+test companion_native_text::tests::spec_016_native_list_selection_requires_current_visible_snapshot ... ok
+test launcher_ipc::tests::spec_015_r7b_dismissal_ipc_is_main_only ... ok
+test launcher_paste::native_paste_contract::spec_016_r2e_native_paste_capability_is_main_only ... ok
+test launcher_paste::native_paste_contract::spec_017_r3f_native_image_reuses_existing_paste_path ... ok
+test companion_native_text::tests::spec_004_r2a_empty_callback_wins_over_returned_rows ... ok
+test companion_native_text::tests::spec_004_r2a_empty_selection_refresh_retains_session ... ok
+test companion_native_text::tests::spec_016_companion_completion_alias_invokes_text_not_typed_rule ... ok
+test companion_native_text::tests::spec_016_native_text_requires_exact_preload_alias ... ok
+test launcher_paste::tests::spec_016_r2d_copied_file_paths_are_main_only_and_ordered ... ok
+test launcher_paste::tests::spec_017_r3e_renderer_routes_trusted_paste_through_native_media ... ok
+test launcher_regressions::host_focus::spec_000_deferred_wake_stage_probe_keeps_backing_lazy ... ok
+test launcher_paste::tests::spec_016_r2d_copied_files_reject_invalid_or_oversized_metadata ... ok
+test launcher_regressions::host_focus::spec_000_exact_window_observation_never_counts_as_first_frame ... ok
+test launcher_regressions::host_focus::spec_000_packaged_preview_orders_key_before_activation ... ok
+test launcher_regressions::host_focus::spec_016_indexed_guest_destruction_drives_retirement ... ok
+test companion_native_text::tests::spec_016_native_companion_routes_installed_alias_by_export ... ok
+test launcher_regressions::host_focus::spec_016_draw_witness_is_opt_in_and_does_not_force_display ... ok
+test launcher_regressions::host_focus::spec_016_indexed_html_reaps_before_claim_first_rotation ... ok
+test launcher_regressions::host_focus::spec_016_indexed_html_signal_exit_uses_reaped_status_before_rotation ... ok
+test launcher_regressions::host_focus::spec_016_indexed_native_panel_submits_only_current_plugin_row ... ok
+test launcher_regressions::host_focus::spec_016_indexed_row_navigation_keeps_rendered_identity ... ok
+test launcher_regressions::host_focus::spec_016_live_editor_hides_only_after_accepted_submission ... ok
+test launcher_regressions::host_focus::spec_016_packaged_alias_catalog_skips_system_app_scan ... ok
+test launcher_regressions::host_focus::spec_016_native_text_view_is_wake_scoped ... ok
+test launcher_regressions::host_focus::spec_016_native_handoff_observer_brackets_registration ... ok
+test launcher_regressions::host_focus::spec_016_packaged_backed_control_is_opt_in_and_still_builds_editor_lazily ... ok
+test launcher_regressions::host_focus::spec_016_packaged_native_loop_never_reads_stdin ... ok
+test launcher_regressions::host_focus::spec_016_packaged_regex_completion_is_scoped ... ok
+test launcher_regressions::host_focus::spec_016_r3_inside_drop_restores_launcher_input_focus ... ok
+test launcher_regressions::host_focus::spec_016_r3_macos_reopen_without_windows_wakes_launcher ... ok
+test launcher_regressions::host_focus::spec_016_r3_wake_focuses_launcher_webview_after_capture ... ok
+test launcher_regressions::host_focus::spec_016_preview_selection_capture_precedes_activation ... ok
+test launcher_regressions::host_focus::spec_016_r3e_macos_wake_uses_one_native_order_and_keeps_webview_focus ... ok
+test launcher_regressions::host_focus::spec_016_run_loop_witness_is_bounded_and_opt_in ... ok
+test launcher_regressions::host_focus::spec_016_unified_handoff_unheld_does_not_wait_for_observer ... ok
+test launcher_regressions::host_focus::spec_017_signed_operator_input_never_posts_keys ... ok
+test launcher_regressions::settings_entry::spec_017_r3g_settings_radios_use_native_group_semantics ... ok
+test launcher_regressions::spec_000_signed_frame_modes_share_evidence_validation ... ok
+test launcher_regressions::main_push_selection::spec_015_r8b_main_push_selection_is_lifetime_bound ... ok
+test launcher_regressions::spec_015_r7a_launch_ipc_defers_work_after_the_host_guard ... ok
+test launcher_regressions::settings_entry::spec_017_r3g_settings_entry_wires_shortcut_avatar_and_escape ... ok
+test launcher_files::tests::spec_005_r4c_file_hits_use_the_matching_rule_label ... ok
+test launcher_regressions::spec_016_r2i_search_ipc_defers_work_after_the_host_guard ... ok
+test launcher_regressions::spec_017_r3b_launcher_uses_native_drop_and_latest_search ... ok
+test launcher_regressions::spec_017_r3c_paste_image_uses_typed_search_and_deferred_encoding ... ok
+test launcher_regressions::spec_017_r3d_list_dismissal_is_wired_and_selection_is_session_bound ... ok
+test launcher_regressions::theme_contrast::spec_017_r4_translucent_launcher_text_uses_safe_tokens ... ok
+test companion_text_launch::tests::spec_016_companion_text_launch_revalidates_selection ... ok
+test launcher_regressions::spec_016_r2c_image_search_and_launch_preserve_typed_payload ... ok
+test launcher_regressions::spec_016_r2_reveal_uses_platform_controller_only_for_existing_indexed_targets ... ok
+test launcher_regressions::spec_015_r7b_dismissal_retires_only_the_exact_list_session ... ok
+test launcher_search_tests::spec_005_r4d_pasted_text_search_uses_the_matched_rule ... ok
+test launcher_regressions::spec_015_r7_mixed_plugin_routes_each_feature_and_retains_launch_action ... ok
+test launcher_search_tests::spec_005_r4e_pasted_text_keeps_every_matching_rule ... ok
+test launcher_regressions::spec_016_r2b_native_file_rules_and_payload_are_end_to_end ... ok
+test launcher_search_tests::spec_005_r4f_attachment_hits_use_matched_label_pinyin ... ok
+test legacy_file_dialog::tests::spec_015_r6b_preserves_native_file_filters ... ok
+test legacy_file_dialog::tests::spec_015_r6b_wildcard_leaves_the_native_picker_unrestricted ... ok
+test legacy_file_dialog::tests::spec_015_r6c_selects_directory_only_picker_mode ... ok
+test launcher_search_tests::spec_015_r9_search_preserves_native_hits_and_recomputes_confidence ... ok
+test launcher_search_tests::spec_015_r9_unscanned_sources_are_filtered_from_all_search_modes ... ok
+test launcher_search_tests::spec_017_r3i_host_search_returns_projection_after_ranking ... ok
+test launcher_search_tests::spec_016_r2f_pasted_text_launch_revalidates_the_action_type ... ok
+test list_mode::tests::spec_004_r2b_select_refreshes_through_a_kept_callback ... ok
+test launcher_search_tests::spec_016_r2g_pasted_text_launch_uses_the_selected_rule ... ok
+test main_push::tests::spec_015_r8_main_push_entry_uses_the_matched_cmd_type ... ok
+test main_push::tests::spec_015_r8_text_cmds_match_both_ways_and_by_pinyin ... ok
+test main_push::tests::spec_015_r8_normalizes_only_supported_shapes ... ok
+test main_push::tests::spec_015_r8_unmodified_upstream_url_to_app_pushes_into_main_search ... ok
+test list_mode::tests::spec_004_r2b_stale_search_push_neither_wins_nor_streams ... ok
+test main_push::tests::spec_015_r8_main_push_queries_only_matching_features_with_bounds ... ok
+test main_push::tests::spec_015_r8_main_push_select_uses_only_the_select_callback ... ok
+test main_push_page::tests::spec_015_r8a_unmodified_calculation_paper_is_queried_through_its_page ... ok
+test main_push_page::tests::spec_015_r8a_page_registered_callback_answers_main_search ... ok
+test plugin_enablement::tests::spec_015_r9_failed_persistence_does_not_publish_state_or_index ... ok
+test main_push_page::tests::spec_015_r8a_remote_main_and_headless_host_are_not_queried ... ok
+test plugin_enablement::tests::spec_015_r9_admission_and_raii_are_serialized ... ok
+test main_push_page::tests::spec_015_r8a_page_dispatch_script_runs_against_the_real_shim ... ok
+test main_push_page::tests::spec_015_r8a_select_needs_a_registered_page_and_literal_true ... ok
+test main_push_page::tests::spec_015_r8a_hidden_page_retires_when_idle_unless_launched ... ok
+test plugin_management_tests::spec_015_r9_active_list_rejects_disable_until_exit ... ok
+test plugin_management_tests::spec_015_r9_busy_and_conflicting_plugins_are_not_replaced ... ok
+test plugin_management_tests::spec_017_r3h_indexed_plugin_management_is_host_guarded ... ok
+test plugin_management_tests::spec_015_r9_live_and_hidden_windows_are_busy ... ok
+test plugin_management_tests::spec_015_r9_inflight_and_disable_are_serialized_across_threads ... ok
+test plugin_source::tests::spec_015_r9_source_hash_detects_same_size_and_mtime_change ... ok
+test plugin_source::tests::spec_015_r9_catalog_home_and_index_do_not_hash_manifests ... ok
+test plugin_management_tests::spec_015_r9_catalog_enablement_is_persistent_and_host_guarded ... ok
+test plugin_source_tests::spec_015_r9_rescan_span_has_trace_in_blocking_worker ... ok
+test plugin_source_tests::spec_015_r9_disable_missing_history_after_restart ... ok
+test plugin_management_tests::spec_015_r9_main_push_is_disabled_and_user_files_unchanged ... ok
+test plugin_window::entries::tests::spec_015_r7_initial_enter_waits_for_page_and_is_consumed_once ... ok
+test plugin_window::entries::tests::spec_015_r7c_bounds_queue_and_retires_old_incarnation ... ok
+test plugin_window::entries::tests::spec_015_r7c_only_the_configured_origin_can_receive_actions ... ok
+test plugin_window::entries::tests::spec_015_r7c_reused_window_drains_entries_once_in_order ... ok
+test sync_dialog_dispatch::tests::spec_015_r6a_dialog_dispatch_requires_the_exact_operation_and_caller ... ok
+test sync_dialog_dispatch::tests::spec_015_r6a_guest_dialog_wait_is_off_main_and_contention_is_bounded ... ok
+test sync_surface_tests::spec_015_r6e_find_in_page_host_op_reports_not_implemented ... ok
+test plugin_source_tests::spec_015_r9_same_metadata_change_is_rejected_at_execution ... ok
+test sync_surface_tests::spec_015_r6e_window_type_reports_the_detached_plugin_window ... ok
+test sync_surface_tests::spec_015_r6f_display_ops_never_return_placeholder_metrics ... ok
+test sync_surface_tests::spec_015_r6g_file_icon_host_op_uses_the_cache_and_invalidates_on_change ... ok
+test sync_surface_tests::spec_015_r6h_native_id_is_opaque_and_host_answers_replace_the_gaps ... ok
+test plugin_source_tests::spec_015_r9_unavailable_disable_and_restore ... ok
+test sync_surface_tests::spec_016_r4a_unknown_plugins_and_the_preload_bridge_are_fail_closed ... ok
+test sync_surface_tests::spec_016_r4a_known_permission_free_ops_stay_compatible ... ok
+test sync_surface_tests::spec_016_r4a_unknown_sync_ops_are_denied_for_v1_and_v2 ... ok
+test sync_surface_tests::spec_016_r4b_capability_errors_carry_code_spec_and_member ... ok
+test sync_surface_tests::spec_016_r4b_unknown_op_and_plugin_share_one_permission_shape ... ok
+test plugin_source_tests::spec_015_r9_unavailable_cached_main_push_never_executes ... ok
+test tests::inv_sec_01_app_icon_protocol_enforces_host_allowlist_and_caches_png ... ok
+test tests::parse_plugin_url_rejects_invalid_plugin_ids ... ok
+test tests::inv_sec_01_blocks_cross_plugin_and_path_traversal ... ok
+test tests::aitools_state_open_initializes_with_temp_dir ... ok
+test sync_surface_tests::spec_028_r8_sync_errors_record_member_spec_and_hashed_plugin ... ok
+test tests::spec_002_r4_aitools_sync_enforces_caller_and_returns_real_rev ... ok
+test tests::spec_012_r2_sdk_commands_enforce_plugin_isolation_and_persist_docs ... ok
+test tests::spec_015_r4_webview_shim_sync_call_and_preload_proxy ... ok
+test tests::spec_015_r6_ztools_lifecycle_os_clipboard_shell_window_and_ai_apis ... ok
+test tests::spec_015_r5_sync_protocol_db_all_ops_attachments_and_promises ... ok
+test tests::spec_016_r1_featured_home_items_combines_plugins_and_apps_with_icon_uris ... ok
+test launcher_regressions::spec_008_r3a_only_tier3_launch_initializes_and_reuses_the_engine ... ok
+test plugin_management_tests::spec_015_r9_active_main_push_worker_blocks_disable ... ok
+test tests::spec_016_r2_launcher_mutations_trim_whitespace_and_reject_empty_refs ... ok
+test tests::spec_016_r4_new_host_launcher_commands_enforce_guest_403_and_safe_reveal ... ok
+test tests::spec_016_r2_over_pin_beats_higher_over_score_and_direct_matches_stay_first ... ok
+test tests::spec_016_r6a_host_dispatcher_rejects_shell_without_creating_marker ... ok
+test tests::spec_016_r6a_host_dispatcher_missing_directory_is_an_error ... ok
+test tests::spec_016_r6a_host_dispatcher_unwired_tools_fail_without_completion ... ok
+test tests::spec_016_r6a_host_dispatcher_finds_temp_file_through_dag ... ok
+test tests::spec_016_r6a_host_registry_advertises_exact_supported_tools ... ok
+test list_mode::tests::spec_004_r2b_late_push_reaches_only_its_own_session ... ok
+test tests::spec_016_r6a_resolving_one_card_keeps_the_sibling_card_protecting_focus ... ok
+test tests::spec_016_r6b_a_card_only_answers_the_run_and_owner_that_raised_it ... ok
+test tests::spec_016_r6b_dispatcher_releases_every_holder_once_the_dag_settles ... ok
+test tests::spec_016_r6b_each_run_carries_its_own_policy_history ... ok
+test tests::spec_016_r6b_prompt_frames_are_enveloped_with_the_run_id ... ok
+test tests::spec_016_r6b_slot_stays_busy_while_a_blocking_holder_lives ... ok
+test tests::spec_016_r6b_second_run_is_refused_without_queueing_or_registering_a_card ... ok
+test tests::spec_016_r6b_focus_suppression_follows_the_broker_pending_set ... ok
+test plugin_source_tests::spec_015_r9_source_loss_during_main_push_discards_reply ... ok
+test tests::spec_016_r2_icon_adaptation_list_mode_and_search_ranking ... ok
+test tests::spec_016_r2_launch_item_and_list_mode_dispatch_all_five_kinds ... ok
+test tests::spec_016_r2_host_launcher_lmdb_persistence_and_curated_seed_survive_reopen ... ok
+
+test result: ok. 147 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.27s
+
+     Running tests/builtin_plugin_language.rs (target/debug/build/tauri-plugin-aitools/6d8bbd392a8e7227/out/builtin_plugin_language-6d8bbd392a8e7227)
+
+running 1 test
+test spec_017_r5a_builtin_html_defaults_to_chinese_and_shares_language_runtime ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/upstream_bookmark_history_search_main_push.rs (target/debug/build/tauri-plugin-aitools/6960f66a2d4f7ba0/out/upstream_bookmark_history_search_main_push-6960f66a2d4f7ba0)
+
+running 1 test
+test spec_015_r8_unmodified_upstream_bookmark_history_search_pushes_fixture_rows ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/upstream_bookmarks_main_push.rs (target/debug/build/tauri-plugin-aitools/4c975e1589eb2e46/out/upstream_bookmarks_main_push-4c975e1589eb2e46)
+
+running 1 test
+test spec_015_r8_unmodified_upstream_bookmarks_pushes_fixture_bookmarks ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/upstream_chrome_history_main_push.rs (target/debug/build/tauri-plugin-aitools/add2ca429be1846c/out/upstream_chrome_history_main_push-add2ca429be1846c)
+
+running 1 test
+test spec_015_r8_unmodified_upstream_chrome_history_pushes_fixture_history ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests aitools_ai
+
+running 1 test
+test crates/aitools-ai/src/launcher.rs - launcher::evaluate_launcher_input (line 274) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.79s
+
+   Doc-tests aitools_cli
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests aitools_core
+
+running 1 test
+test crates/aitools-core/src/models.rs - models::decode_manifest_bytes (line 819) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.39s
+
+   Doc-tests aitools_desktop_lib
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests aitools_js_bridge
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests aitools_native
+
+running 1 test
+test crates/aitools-native/src/icon_analysis.rs - icon_analysis::analyze_rgba_pixels (line 49) ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.60s
+
+   Doc-tests aitools_relay
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests aitools_telemetry
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests aitools_toolkit
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests aitools_wasm_host
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests tauri_plugin_aitools
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

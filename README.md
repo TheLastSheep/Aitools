@@ -159,7 +159,7 @@ The current `aitools mcp serve --transport stdio` slice supports `initialize`, `
 
 [文档索引](docs/README.md) · [节点进度与验证记录](docs/progress/README.md) · [Agent 执行底座路线](docs/design/agent-native-execution-roadmap.md)
 
-最新源码节点：[跨运行审批身份与宿主执行器所有权](docs/progress/2026-12-08-06-run-identity.md)；签名 WebKit、物理键盘/IME、wake/RSS 仍为 BLOCKED。
+最新源码节点：[提交态全套验证复跑与交付边界](docs/progress/2026-12-08-07-final-validation.md)（`50f6ef3`：Rust **507/0/0**、renderer **77/77**、6 回放 / 11 审计）；源码侧任务 01–03 已 source-verified，签名 WebKit、物理键盘/IME、wake/RSS 三项原生验收仍为 BLOCKED。
 
 ## Verification & Development Commands
 
