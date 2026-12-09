@@ -1,0 +1,53 @@
+# node 8 · SPEC-017-R3j deadline boundary — mutation evidence (2026-12-09 UTC)
+
+Store under test: `packages/renderer-svelte/src/stores/launcher.svelte.ts` line 1015.
+Command for every case: `node --test packages/renderer-svelte/tests/launcher-agent-hitl.test.ts`
+Forked copies were made in `/tmp`; the working tree file was restored with `cp /tmp/store-fixed.ts`
+and `diff -q` reported the two identical, after which the suite returned exit 0.
+
+Final implementation under test:
+
+```ts
+      // SPEC-017-R3j: the host owns the deadline, so a usable value is used as advertised.
+      const timeoutMs = Number(card.timeout_ms);
+      const effectiveTimeout = Number.isSafeInteger(timeoutMs) && timeoutMs > 0
+        ? timeoutMs
+        : DEFAULT_HITL_TIMEOUT_MS;
+```
+
+## MUT-A — drop the positive-value guard
+
+`Number.isSafeInteger(timeoutMs) && timeoutMs > 0` -> `Number.isSafeInteger(timeoutMs)`
+
+- exit 1 · pass 11 / fail 1
+- `✖ spec_017_r3j_unusable_timeout_values_fall_back_without_dropping_the_card`
+- `AssertionError: host value 0 uses the default deadline` — `1000 !== 121000`
+- Meaning: `timeout_ms: 0` would create a card that is already expired at the moment it appears.
+
+## MUT-B — ignore the host value entirely
+
+`? timeoutMs` -> `? DEFAULT_HITL_TIMEOUT_MS`
+
+- exit 1 · pass 11 / fail 1
+- `✖ spec_017_r3j_longer_host_deadline_is_not_shortened_by_the_renderer`
+- `AssertionError: Expected values to be strictly equal: 301000 !== 601000` (first assertion,
+  `store.pendingHitl?.expiresAt`, so the run stops there)
+- Meaning: the clause "the renderer MUST NOT shorten a usable host deadline" is actually enforced by
+  this test, not merely asserted in prose.
+
+## Pre-fix red (for reference, see `2026-12-09-08-r3j-timeout-red.txt`)
+
+Original code `Number.isFinite(timeoutMs) && timeoutMs > 0 ? Math.min(timeoutMs, 300_000) : …`
+failed two of the three new tests with `301000 !== 601000` and `301000 !== 121000`
+(`2 ** 53` clamped instead of falling back). The third new test,
+`spec_017_r3j_reply_without_timeout_ms_falls_back_to_the_default_deadline`, was already green
+because `Number(undefined)` is `NaN`; it locks the specified behaviour rather than a found defect.
+
+## Restoration check
+
+```
+$ diff -q /tmp/store-fixed.ts packages/renderer-svelte/src/stores/launcher.svelte.ts   # no output
+$ grep -n "Number.isSafeInteger" packages/renderer-svelte/src/stores/launcher.svelte.ts
+1015:      const effectiveTimeout = Number.isSafeInteger(timeoutMs) && timeoutMs > 0
+$ node --test packages/renderer-svelte/tests/launcher-agent-hitl.test.ts -> exit 0, 12/12
+```

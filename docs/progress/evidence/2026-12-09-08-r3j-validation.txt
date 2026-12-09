@@ -1,0 +1,84 @@
+# node 8 · SPEC-017-R3j deadline boundary — validation record (2026-12-09 UTC)
+
+Repository `/Users/harris/Desktop/aitools`, branch `codex/compat-gaps`, base commit `e47e7ad`.
+Scope of the change: `packages/renderer-svelte/src/stores/launcher.svelte.ts` (one expression),
+`packages/renderer-svelte/tests/launcher-agent-hitl.test.ts` (three tests plus one helper), and the
+SPEC-017 clause / traceability / status text. No Rust, IPC-schema, or host code was modified.
+
+## Renderer
+
+```
+$ node --test packages/renderer-svelte/tests/launcher-agent-hitl.test.ts   (after the fix)
+  exit 0 · tests 12 / pass 12 / fail 0        # was 9 before this node
+
+$ node --test tests/*.test.ts                 (packages/renderer-svelte)
+  exit 0 · tests 80 / pass 80 / fail 0 / cancelled 0 / skipped 0
+
+$ pnpm check   (svelte-check --tsconfig ./tsconfig.json)
+  exit 0 · svelte-check found 0 errors and 0 warnings
+
+$ pnpm build
+  exit 0 · dist/assets/index-CLSNxF_3.js  176.97 kB │ gzip: 58.14 kB · ✓ built in 851ms
+```
+
+Renderer baseline before the node was **77**; the three new `spec_017_r3j_*` cases make **80**.
+
+## Mounted-browser audit (real Svelte App, isolated headless Chrome, mocked Tauri IPC)
+
+```
+$ node packages/renderer-svelte/tests/launcher-agent-hitl-browser.mjs        # attempt 1
+  exit 1 · AssertionError: headless browser did not start; exit=null, signal=null
+           (DevToolsActivePort absent within the harness's bounded 5 s wait)
+           isolated Chrome profile cleanup verified
+
+$ node packages/renderer-svelte/tests/launcher-agent-hitl-browser.mjs        # attempt 2, unchanged
+  exit 0 · launcher agent HITL identity browser audit passed: 4 runs, 3 explicit decisions;
+           DOM 120 -> 119 and 120 -> 1 -> Expired; search round trips, stale-channel suppression,
+           settlement-locked retry, unconfirmed notice settled by host success
+           isolated Chrome profile cleanup verified
+```
+
+No assertion, timeout budget, or fixture was altered between the two attempts. The same Chrome
+startup flake was already recorded at node 4 and node 6
+(`2026-12-08-r3m-browser-initial-failure.txt`), so both logs stay archived rather than presenting
+only the passing run.
+
+## Rust gates (unchanged sources, rerun for the node record)
+
+```
+$ cargo fmt --all --check                                     -> fmt_exit=0
+$ cargo clippy --workspace --all-targets -- -D warnings        -> clippy_exit=0
+$ RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace    -> doc_exit=0
+$ cargo test --workspace                                        -> test_exit=0
+  56 result summaries · 507 passed / 0 failed / 0 ignored
+```
+
+Clippy/rustdoc still report the same pre-existing Cargo manifest warnings (`enigo`, `xcap`,
+`aitools-telemetry`, unused `workspace.package.version`); nothing was added or silenced here.
+Because no Rust file changed, `507` is the node-7 count reproduced, not a new total.
+
+## Red → green and mutation proof
+
+- Red before the fix: `tests 12 / pass 10 / fail 2` — `301000 !== 601000` (host 600 s shortened to
+  the undocumented 300 s clamp) and `301000 !== 121000` (`2 ** 53` clamped instead of falling back).
+  See `2026-12-09-08-r3j-timeout-red.txt`.
+- Two mutations of the fixed expression each killed exactly one new test, and the working tree was
+  restored byte-identically (`diff -q` clean). See `2026-12-09-08-r3j-timeout-mutation.txt`.
+- `spec_017_r3j_reply_without_timeout_ms_falls_back_to_the_default_deadline` was green pre-fix
+  (`Number(undefined)` is `NaN`), so it locks specified behaviour rather than a found defect; that is
+  stated instead of being presented as a red.
+
+## Final-state confirmation (run after all edits and index updates)
+
+```
+$ node --test tests/*.test.ts                 (packages/renderer-svelte)  -> exit 0 · tests 80 / pass 80 / fail 0
+$ pnpm --filter @aitools/sdk typecheck                                     -> exit 0 (tsc --noEmit, no output)
+```
+
+Raw logs: `2026-12-09-08-renderer-final.txt`, `2026-12-09-08-sdk-typecheck.txt`.
+
+## Not run (out of scope / unauthorized)
+
+Signed or notarized build, `/Applications` installation, real user-profile or MCP client mutation,
+TCC grant or measurement, release/promotion, Windows/Linux. The signed WebKit, physical
+keyboard/IME and wake/RSS acceptance items stay BLOCKED.

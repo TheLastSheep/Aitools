@@ -1,0 +1,69 @@
+# node 8 · SPEC-017-R3j deadline boundary · first run of the three new tests against the unfixed store (2026-12-09 UTC)
+# command: node --test packages/renderer-svelte/tests/launcher-agent-hitl.test.ts  (run before editing src/stores/launcher.svelte.ts)
+# result: tests 12 / pass 10 / fail 2 -> real red, both caused by Math.min(timeoutMs, 300_000)
+# whitespace in the assertion blocks below is verbatim Node output (trimmed nowhere); node 6 logs follow the same convention
+
+✔ spec_017_r3j_agent_events_preserve_completed_steps_and_deadline (3.464417ms)
+✔ spec_017_r3j_expired_and_duplicate_hitl_decisions_cannot_reach_the_host (0.544833ms)
+✔ spec_017_r3j_tier_two_never_grants_session_approval (0.250458ms)
+✔ spec_017_r3k_terminal_step_events_are_reviewable_and_retry_rearms_the_card (1.301125ms)
+✔ spec_017_r3k_rejected_turn_closes_the_card_and_keeps_completed_steps (0.33325ms)
+✔ spec_017_r3l_late_replies_cannot_overwrite_terminal_state (1.45775ms)
+✔ spec_017_r3l_late_failure_cannot_overwrite_same_node_replacement (0.239333ms)
+✔ spec_017_r3l_old_finally_cannot_clear_new_card_resolving (0.238042ms)
+✔ spec_017_r3l_deadline_ticks_and_expiry_block_decisions (0.266709ms)
+✔ spec_017_r3j_reply_without_timeout_ms_falls_back_to_the_default_deadline (0.1445ms)
+✖ spec_017_r3j_unusable_timeout_values_fall_back_without_dropping_the_card (0.715ms)
+✖ spec_017_r3j_longer_host_deadline_is_not_shortened_by_the_renderer (0.1835ms)
+ℹ tests 12
+ℹ suites 0
+ℹ pass 10
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 739.813917
+
+✖ failing tests:
+
+test at packages/renderer-svelte/tests/launcher-agent-hitl.test.ts:486:1
+✖ spec_017_r3j_unusable_timeout_values_fall_back_without_dropping_the_card (0.715ms)
+  AssertionError [ERR_ASSERTION]: host value 9007199254740992 uses the default deadline
+  
+  301000 !== 121000
+  
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-hitl.test.ts:496:12)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1325:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)
+      at Test.postRun (node:internal/test_runner/test:1465:19)
+      at Test.run (node:internal/test_runner/test:1390:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 301000,
+    expected: 121000,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at packages/renderer-svelte/tests/launcher-agent-hitl.test.ts:506:1
+✖ spec_017_r3j_longer_host_deadline_is_not_shortened_by_the_renderer (0.1835ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  301000 !== 601000
+  
+      at TestContext.<anonymous> (file:///Users/harris/Desktop/aitools/packages/renderer-svelte/tests/launcher-agent-hitl.test.ts:511:10)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1325:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:911:18)
+      at Test.postRun (node:internal/test_runner/test:1465:19)
+      at Test.run (node:internal/test_runner/test:1390:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:911:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 301000,
+    expected: 601000,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }

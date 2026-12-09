@@ -1010,9 +1010,10 @@ export function createLauncherStore() {
     if ("hitl_suspended" in ev) {
       const card = ev.hitl_suspended;
       if (!card || ![card.run_id, card.node_id, card.approval_id].every((id) => typeof id === "string" && id.trim().length > 0)) return;
-      const timeoutMs = Number(ev.hitl_suspended.timeout_ms);
-      const boundedTimeout = Number.isFinite(timeoutMs) && timeoutMs > 0
-        ? Math.min(timeoutMs, 300_000)
+      // SPEC-017-R3j: the host owns the deadline, so a usable value is used as advertised.
+      const timeoutMs = Number(card.timeout_ms);
+      const effectiveTimeout = Number.isSafeInteger(timeoutMs) && timeoutMs > 0
+        ? timeoutMs
         : DEFAULT_HITL_TIMEOUT_MS;
       dagEvents = [...dagEvents, { hitl_suspended: ev.hitl_suspended }];
       pendingHitl = {
@@ -1022,7 +1023,7 @@ export function createLauncherStore() {
         toolName: ev.hitl_suspended.tool_name,
         riskTier: String(ev.hitl_suspended.risk_tier),
         arguments: ev.hitl_suspended.arguments,
-        expiresAt: Date.now() + boundedTimeout,
+        expiresAt: Date.now() + effectiveTimeout,
       };
       hitlDecision = null;
       hitlIsResolving = false;

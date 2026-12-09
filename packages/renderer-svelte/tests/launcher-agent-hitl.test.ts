@@ -452,3 +452,75 @@ test("spec_017_r3l_deadline_ticks_and_expiry_block_decisions", async (t) => {
     assert.equal(env.calls.filter(({ command }) => command.endsWith("|resolve_hitl_step")).length, 0);
   }
 });
+
+/** Build a suspended card with an arbitrary host timeout value.
+ * @example store.applyAgentStreamEvent(suspendedWithTimeout("600000"));
+ */
+function suspendedWithTimeout(timeoutMs: unknown): Extract<AgentStreamEvent, { hitl_suspended: unknown }> {
+  const base = suspendedEvent();
+  if (arguments.length === 0) delete base.hitl_suspended.timeout_ms;
+  else base.hitl_suspended.timeout_ms = timeoutMs as number | undefined;
+  return base;
+}
+
+test("spec_017_r3j_reply_without_timeout_ms_falls_back_to_the_default_deadline", async (t) => {
+  const env = installGlobals(t);
+  const store = createLauncherStore();
+  const legacy = suspendedEvent();
+  delete legacy.hitl_suspended.timeout_ms;
+
+  store.applyAgentStreamEvent(legacy);
+  assert.equal(store.agentStatus, "waiting_hitl");
+  assert.equal(store.pendingHitl?.expiresAt, 1_000 + 120_000);
+  assert.equal(store.remainingHitlSeconds(), 120);
+  assert.equal(store.pendingHitl?.nodeId, "write_note");
+
+  env.setClock(61_000);
+  assert.equal(store.remainingHitlSeconds(), 60);
+  env.setClock(121_000);
+  assert.equal(store.remainingHitlSeconds(), 0);
+  assert.equal(await store.resolveHitl("approve_once"), false);
+  assert.equal(env.calls.filter(({ command }) => command.endsWith("|resolve_hitl_step")).length, 0);
+});
+
+test("spec_017_r3j_unusable_timeout_values_fall_back_without_dropping_the_card", async (t) => {
+  const env = installGlobals(t);
+  const unusable = [0, -5, Number.NaN, Number.POSITIVE_INFINITY, null, "twelve seconds", 2 ** 53];
+
+  for (const value of unusable) {
+    env.setClock(1_000);
+    const store = createLauncherStore();
+    store.applyAgentStreamEvent(suspendedWithTimeout(value));
+
+    assert.equal(store.agentStatus, "waiting_hitl", `host value ${String(value)} still yields a card`);
+    assert.equal(store.pendingHitl?.expiresAt, 121_000, `host value ${String(value)} uses the default deadline`);
+    assert.equal(store.remainingHitlSeconds(), 120);
+    assert.equal(store.pendingHitl?.nodeId, "write_note");
+    assert.equal(store.pendingHitl?.runId, "reducer-run");
+    assert.ok(store.pendingHitl?.approvalId, "host approval identity is retained through the fallback");
+    assert.equal(store.dagEvents.length, 1);
+    assert.equal(env.calls.length, 0);
+  }
+});
+
+test("spec_017_r3j_longer_host_deadline_is_not_shortened_by_the_renderer", async (t) => {
+  const env = installGlobals(t);
+  const store = createLauncherStore();
+
+  store.applyAgentStreamEvent(suspendedEvent(600_000));
+  assert.equal(store.pendingHitl?.expiresAt, 601_000);
+  assert.equal(store.remainingHitlSeconds(), 600);
+
+  // Past the removed 300 s clamp the card must stay decidable, not report a false expiry.
+  env.setClock(301_000);
+  assert.equal(store.remainingHitlSeconds(), 300);
+  assert.ok(store.pendingHitl, "a host-advertised deadline is never expired early by the renderer");
+  assert.equal(store.hitlUncertainty, null);
+
+  const decision = store.resolveHitl("approve_once");
+  (await env.waitForHitlReply(0)).resolve(true);
+  assert.equal(await decision, true);
+  const resolveCalls = env.calls.filter(({ command }) => command.endsWith("|resolve_hitl_step"));
+  assert.equal(resolveCalls.length, 1);
+  assert.equal(resolveCalls[0].args.nodeId, "write_note");
+});

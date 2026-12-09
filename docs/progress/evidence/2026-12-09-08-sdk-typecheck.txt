@@ -1,0 +1,2 @@
+# node 8 raw log · pnpm --filter @aitools/sdk typecheck · exit 0
+$ sh -c 'TSC=$(command -v tsc || echo ../renderer-svelte/node_modules/.bin/tsc); exec "$TSC" --noEmit'
