@@ -1,0 +1,57 @@
+warning: unused workspace dependency `enigo`
+  --> Cargo.toml:37:1
+   |
+37 | enigo = "0.3"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `enigo`
+warning: unused workspace dependency `xcap`
+  --> Cargo.toml:36:1
+   |
+36 | xcap = "0.3"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `xcap`
+warning: unused field `version` in `workspace.package`
+  --> Cargo.toml:18:1
+   |
+18 | version = "1.0.0"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.version`
+warning: workspace (manifest) generated 3 warnings
+   Compiling aitools-desktop v1.0.0 (/Users/harris/Desktop/aitools/src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 3.07s
+     Running unittests src/lib.rs (target/debug/build/aitools-desktop/8384975dbc597bee/out/aitools_desktop_lib-8384975dbc597bee)
+
+running 14 tests
+test tests::spec_016_r3_resize_clamp_and_wake_origin_positioning ... ok
+test full_launcher::tests::spec_016_r7_full_launcher_exits_when_hidden_without_guests ... ok
+test tests::spec_016_r4_guest_sandbox_blocks_privileged_commands_and_enforces_labels ... ok
+test tests::spec_006_r1_and_r2_capabilities_isolate_plugins ... ok
+test wake_channel::tests::spec_006_r4a_failed_channel_is_detached ... ok
+test tests::spec_017_r4_design_tokens_contrast_theme_cascade_and_mark_scale ... ok
+test tests::spec_017_r2_launcher_aria_keymap_and_ime_composition_guard ... ok
+test wake_channel::tests::spec_006_r4a_replays_only_latest_pending_wake ... ok
+test wake_channel::tests::spec_006_r4a_only_main_registers_before_hydration ... ok
+test tests::spec_017_r1_window_sizing_drag_capabilities_and_dsh_route ... ok
+test tests::spec_016_r3_pre_focus_context_tray_and_focus_hide_guard ... ok
+test tests::spec_017_r3_enriched_launcher_hit_list_mode_and_tier2_hitl_contract ... ok
+test tests::spec_016_r1_appdata_lmdb_persists_and_indexes_apps_and_plugins ... ok
+test full_launcher::tests::spec_016_r7_tray_quit_signals_only_the_verified_owner ... ok
+
+test result: ok. 14 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.06s
+
+     Running unittests src/main.rs (target/debug/build/aitools-desktop/59041eb540a56c1e/out/aitools_desktop-59041eb540a56c1e)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests aitools_desktop_lib
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s

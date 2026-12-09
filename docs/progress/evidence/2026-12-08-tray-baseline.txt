@@ -1,0 +1,44 @@
+warning: unused workspace dependency `enigo`
+  --> Cargo.toml:37:1
+   |
+37 | enigo = "0.3"
+   | ^^^^^
+   |
+   = note: `cargo::unused_workspace_dependencies` is set to `warn` by default
+help: consider removing the workspace dependency `enigo`
+warning: unused workspace dependency `xcap`
+  --> Cargo.toml:36:1
+   |
+36 | xcap = "0.3"
+   | ^^^^
+   |
+help: consider removing the workspace dependency `xcap`
+warning: unused field `version` in `workspace.package`
+  --> Cargo.toml:18:1
+   |
+18 | version = "1.0.0"
+   | ^^^^^^^
+   |
+   = note: `cargo::unused_workspace_package_fields` is set to `warn` by default
+help: consider removing the field `workspace.package.version`
+warning: workspace (manifest) generated 3 warnings
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.95s
+     Running unittests src/lib.rs (target/debug/build/aitools-desktop/8384975dbc597bee/out/aitools_desktop_lib-8384975dbc597bee)
+
+running 1 test
+
+thread 'full_launcher::tests::spec_016_r7_tray_quit_signals_only_the_verified_owner' (9134194) panicked at src-tauri/src/full_launcher.rs:201:9:
+assertion `left == right` failed
+  left: NotOwner
+ right: Signalled
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+test full_launcher::tests::spec_016_r7_tray_quit_signals_only_the_verified_owner ... FAILED
+
+failures:
+
+failures:
+    full_launcher::tests::spec_016_r7_tray_quit_signals_only_the_verified_owner
+
+test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 13 filtered out; finished in 0.14s
+
+error: test failed, to rerun pass `-p aitools-desktop --lib`

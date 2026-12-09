@@ -151,20 +151,58 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn spec_016_r7_tray_quit_signals_only_the_verified_owner() {
-        use std::os::unix::process::ExitStatusExt;
+        use std::{
+            os::unix::{fs::symlink, process::ExitStatusExt},
+            path::Path,
+            process::{Child, Stdio},
+            time::Instant,
+        };
+        const READY: &str = "AITOOLS_TRAY_FIXTURE_READY";
+        const TEST: &str =
+            "full_launcher::tests::spec_016_r7_tray_quit_signals_only_the_verified_owner";
+        if let Some(ready) = std::env::var_os(READY) {
+            std::fs::write(ready, b"ready").unwrap();
+            std::thread::sleep(Duration::from_secs(30));
+            return;
+        }
+
+        struct OwnedChild(Child);
+        impl Drop for OwnedChild {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        fn spawn_ready(exe: &Path, ready: &Path) -> OwnedChild {
+            let mut child = OwnedChild(
+                Command::new(exe)
+                    .args(["--exact", TEST, "--nocapture"])
+                    .env(READY, ready)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .spawn()
+                    .unwrap(),
+            );
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while !ready.exists() {
+                assert!(
+                    child.0.try_wait().unwrap().is_none(),
+                    "fixture exited before readiness: {}",
+                    exe.display()
+                );
+                assert!(Instant::now() < deadline, "fixture readiness timed out");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            assert!(child.0.try_wait().unwrap().is_none());
+            child
+        }
+
         let dir = tempfile::tempdir().unwrap();
         let owner = dir.path().join("aitools-native-owner");
-        std::fs::copy("/bin/sleep", &owner).unwrap();
-        // A copied platform binary keeps a stale signature and is SIGKILLed at exec.
-        let signed = Command::new("/usr/bin/codesign")
-            .args(["-f", "-s", "-"])
-            .arg(&owner)
-            .output()
-            .unwrap();
-        assert!(signed.status.success(), "{signed:?}");
+        // Copy our known-working executable, never a platform-restricted system binary.
+        std::fs::copy(std::env::current_exe().unwrap(), &owner).unwrap();
         let owner = owner.canonicalize().unwrap();
         let pid_file = dir.path().join("native-owner.pid");
-
         assert_eq!(
             quit_recorded_owner(&pid_file, &owner),
             QuitOutcome::NoRecord
@@ -178,38 +216,44 @@ mod tests {
             );
         }
 
-        let mut stranger = Command::new("/bin/sleep").arg("30").spawn().unwrap();
-        std::fs::write(&pid_file, stranger.id().to_string()).unwrap();
+        let long_dir = dir.path().join("different bundle with spaces ".repeat(5));
+        std::fs::create_dir(&long_dir).unwrap();
+        let other_owner = long_dir.join("aitools-native-owner");
+        std::fs::copy(&owner, &other_owner).unwrap();
+        let mut stranger = spawn_ready(&other_owner, &dir.path().join("stranger.ready"));
+        std::fs::write(&pid_file, stranger.0.id().to_string()).unwrap();
         assert_eq!(
             quit_recorded_owner(&pid_file, &owner),
             QuitOutcome::NotOwner
         );
         assert!(
-            stranger.try_wait().unwrap().is_none(),
-            "a different executable must survive"
+            stranger.0.try_wait().unwrap().is_none(),
+            "same basename in another directory must survive"
         );
-        stranger.kill().unwrap();
-        let _ = stranger.wait();
+        drop(stranger);
 
-        let mut resident = Command::new(&owner).arg("30").spawn().unwrap();
-        std::thread::sleep(Duration::from_millis(100));
-        assert!(
-            resident.try_wait().unwrap().is_none(),
-            "fixture owner must be running"
-        );
-        std::fs::write(&pid_file, format!("{}\n", resident.id())).unwrap();
-        assert_eq!(
-            quit_recorded_owner(&pid_file, &owner),
-            QuitOutcome::Signalled
-        );
-        let status = wait_exit(&mut resident).expect("verified owner must exit after SIGTERM");
-        assert_eq!(status.signal(), Some(15));
-
-        // The recorded PID is gone; a stale file is a no-op, not an error.
-        assert_eq!(
-            quit_recorded_owner(&pid_file, &owner),
-            QuitOutcome::NotOwner
-        );
+        let alias = dir.path().join("owner alias");
+        symlink(&other_owner, &alias).unwrap();
+        for (index, executable) in [&owner, &other_owner, &alias].into_iter().enumerate() {
+            let expected = executable.canonicalize().unwrap();
+            let mut resident =
+                spawn_ready(executable, &dir.path().join(format!("owner-{index}.ready")));
+            std::fs::write(&pid_file, format!("{}\n", resident.0.id())).unwrap();
+            assert_eq!(
+                quit_recorded_owner(&pid_file, &expected),
+                QuitOutcome::Signalled,
+                "{}",
+                executable.display()
+            );
+            let status =
+                wait_exit(&mut resident.0).expect("verified owner must exit after SIGTERM");
+            assert_eq!(status.signal(), Some(15));
+            // The recorded PID is gone; a stale file is a no-op, not an error.
+            assert_eq!(
+                quit_recorded_owner(&pid_file, &expected),
+                QuitOutcome::NotOwner
+            );
+        }
     }
 
     #[test]
